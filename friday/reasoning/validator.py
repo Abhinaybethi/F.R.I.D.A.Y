@@ -15,12 +15,15 @@ _REASONER_SAFE_ACTIONS = {
     Action.OPEN_WEBSITE,
     Action.READ_WEBSITE,
     Action.SEARCH_WEB,
+    Action.WEB_SEARCH,
+    Action.READ_PAGE,
     Action.PLAY_VIDEO,
     Action.OPEN_FILE,
     Action.OPEN_FOLDER,
     Action.FIND_FILE,
     Action.GET_TIME,
     Action.GREETING,
+    Action.IMAGE_GENERATION,
 }
 
 

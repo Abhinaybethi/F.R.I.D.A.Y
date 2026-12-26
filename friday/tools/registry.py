@@ -15,7 +15,7 @@ from typing import Optional
 from friday.intent.models import Action, Intent
 from friday.safety.permissions import check_permission, PermissionResult
 from friday.utils.audit_logger import log_action
-from friday.tools import apps, browser, files, system, memory
+from friday.tools import apps, browser, files, system, memory, web
 
 from friday.verification.models import (
     ExecutionStatus,
@@ -198,6 +198,23 @@ def _dispatch(action: Action, target: str, is_dry_run: bool, intent: Optional[In
             dry_run=is_dry_run,
         )
 
+    if action == Action.WEB_SEARCH:
+        args = (intent.arguments if intent else {}) or {}
+        return web.web_search(
+            target,
+            max_results=int(args.get("max_results") or 5),
+            dry_run=is_dry_run,
+        )
+
+    if action == Action.READ_PAGE:
+        args = (intent.arguments if intent else {}) or {}
+        return web.read_page(
+            target,
+            max_chars=int(args.get("max_chars") or 6000),
+            timeout=float(args.get("timeout") or 15.0),
+            dry_run=is_dry_run,
+        )
+
     if action == Action.PLAY_VIDEO:
         return browser.play_youtube(target, dry_run=is_dry_run)
 
@@ -258,6 +275,10 @@ def _dispatch(action: Action, target: str, is_dry_run: bool, intent: Optional[In
     if action == Action.SYSTEM_CANCEL:
         return {"success": True, "message": "Cancelled.", "spoken_message": "Cancelled."}
 
+    if action == Action.IMAGE_GENERATION:
+        from friday.tools import image_gen
+        return image_gen.generate_image(target, dry_run=is_dry_run, intent=intent)
+
     return {"success": False, "message": f"No tool registered for action: {action.name}"}
 
 
@@ -269,6 +290,8 @@ _DEFAULT_PERMISSIONS: dict = {
     "open_website": True,
     "read_website": True,
     "search_web":   True,
+    "web_search":   True,
+    "read_page":    True,
     "get_time":     True,
     "find_file":    True,
     "open_file":    True,
@@ -285,4 +308,5 @@ _DEFAULT_PERMISSIONS: dict = {
     "system_cancel": True,
     "system_help":  True,
     "system_repeat": True,
+    "generate_image": True,
 }

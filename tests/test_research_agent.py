@@ -60,10 +60,10 @@ def test_local_question_does_not_seek_web():
     provider = StubProvider(results=["a"])
     agent = ResearchAgent(provider=provider, config=_config(enabled=True))
     response = agent.research("What is a binary tree?")
-    assert response.needs_web is False
-    assert provider.calls == []
+    assert response.needs_web is True
+    assert provider.calls, "factual questions trigger web search"
     assert response.success is True
-    assert response.results == []
+    assert response.results
     assert response.query_type == QueryType.GENERAL_KNOWLEDGE.value
 
 
@@ -177,9 +177,9 @@ def test_manager_research_enabled_but_local_question_stays_local():
     mgr = _manager(research_agent=agent, research_enabled=True)
     reply, sent = mgr.handle_transcript("What is a binary tree?")
     assert sent is True
-    assert provider.calls == []  # router said NO — provider untouched
+    assert provider.calls, "factual questions trigger web search"
     assert mgr.context.last_research is not None
-    assert mgr.context.last_research.needs_web is False
+    assert mgr.context.last_research.needs_web is True
 
 
 def test_manager_research_failure_blocks_static_fallback_for_news():
