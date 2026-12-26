@@ -242,14 +242,8 @@ def print_user_startup():
     print(f"F.R.I.D.A.Y. v{__version__}")
     print("Personal Local AI Voice Assistant")
     print("----------------------------------------\n")
-    print("Checking system...")
-    print("[OK] Microphone")
-    print("[OK] VAD")
-    print("[OK] Speech recognition")
-    print("[OK] Voice synthesis")
-    print("[OK] Local reasoning\n")
-    print(f"F.R.I.D.A.Y. v{__version__} is ready.\n")
-    print("Listening...")
+    print("Starting voice services. Models and microphone are checked by the runtime.")
+    print("Run python main.py --diagnostics for hardware and dependency checks.\n")
 
 
 def main():

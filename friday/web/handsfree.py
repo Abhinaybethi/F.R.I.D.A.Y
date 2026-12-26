@@ -92,6 +92,7 @@ class HandsFreeListener:
         vad=None,
         hub: Optional[AudioHub] = None,
         gate: Optional[EchoSuppressor] = None,
+        standby_wake_gate=None,
     ) -> None:
         self.cfg = config or HandsFreeConfig()
         self._transcribe = transcribe
@@ -103,6 +104,7 @@ class HandsFreeListener:
         self._on_session_end = on_session_end or (lambda: None)
         self._interrupt_tts = interrupt
         self._wake = WakeMatcher(self.cfg.wake_word)
+        self._standby_wake_gate = standby_wake_gate
         self._hub = hub or get_audio_hub()
         self._gate = gate or get_playback_gate()
         self._owner = "handsfree"
@@ -322,6 +324,8 @@ class HandsFreeListener:
                     utterance = self._capture_utterance()
                 if utterance is None:
                     continue
+                if not self._admit_wake_audio(utterance):
+                    continue
                 try:
                     text = (self._transcribe(utterance) or "").strip()
                 except Exception as exc:
@@ -334,6 +338,17 @@ class HandsFreeListener:
             self._release_audio()
             self._drain()
             logger.info("[WAKE] Listener stopped.")
+
+    def _admit_wake_audio(self, utterance):
+        gate = self._standby_wake_gate
+        if gate is None or self._session_active or self._mode != "wake":
+            return True
+        try:
+            return gate.matches(utterance, self.cfg.sample_rate)
+        except Exception as exc:
+            logger.warning("[WAKE] Standby prefilter failed (%s); using Whisper.", type(exc).__name__)
+            self._standby_wake_gate = None
+            return True
 
     def _release_audio(self) -> None:
         token = self._subscriber_token

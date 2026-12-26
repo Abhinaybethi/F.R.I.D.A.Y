@@ -1311,6 +1311,7 @@ class DashboardRuntime:
                 raise RuntimeError("No microphone was detected, so hands-free listening cannot start.")
 
             from friday.web.handsfree import HandsFreeConfig, HandsFreeListener
+            from friday.voice.standby_wake import load_wake_gate
 
             vad_cfg = self._voice_config().get("vad", {})
             vad_enabled = bool(vad_cfg.get("enabled", True)) if isinstance(vad_cfg, dict) else True
@@ -1327,6 +1328,7 @@ class DashboardRuntime:
                 interrupt=lambda: self._get_tts().stop(),
                 config=HandsFreeConfig(wake_word=self._wake_word(), **options),
                 vad=None if vad_enabled else False,
+                standby_wake_gate=load_wake_gate(self._voice_config().get("standby_wake"), self._wake_word()),
             )
             self._handsfree = listener
             listener.start()

@@ -129,6 +129,8 @@ def _extract_content(response: Any) -> str:
 class NVIDIAReasoner(Reasoner):
     """NVIDIA API Catalog provider implementing :class:`Reasoner`."""
 
+    resource_operation = "hosted reasoning"
+
     def __init__(
         self,
         model: Optional[str] = None,

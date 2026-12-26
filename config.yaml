@@ -70,6 +70,10 @@ image:
 voice:
   offline_only: true
   wake_word_required: true   # true = wake-gated (IDLE ignores non-wake speech); false = hands-free
+  standby_wake:
+    engine: auto             # local Vosk model when installed; otherwise legacy Whisper
+    model_path: models/wake/vosk-model-small-en-us-0.15
+    unload_stt_on_standby: true
   hands_free:                # always-on wake-word listening for the dashboard voice console
     enabled: true
     wake_word: "friday"
@@ -107,6 +111,7 @@ voice:
 
 listening:
   ambient_noise_calibration_seconds: 1
+  silence_timeout_seconds: 0.8    # shorter CLI endpointing; preserves natural brief pauses
   command_timeout_seconds: 6
   phrase_time_limit_seconds: 8
 
@@ -208,6 +213,13 @@ resources:
   mode: developer              # developer | agent | gaming | entertainment
   min_available_mb: 3072       # reserve at least 3 GiB before heavy work
   max_cpu_percent: 85          # defer new expensive tasks under CPU pressure
+  light_available_mb: 1536     # hosted chat and live search do not load a local LLM
+  light_max_cpu_percent: 90
   lazy_model_start: true       # no model process until a reasoning request
   defer_rag_ingest: true       # no eager embedding/index ingestion at startup
   idle_unload_seconds: 90      # reclaim only Friday-owned llama.cpp after idle
+
+# Explicit research-only worker; no execution starts until requested.
+background:
+  enabled: true
+  db_path: .data/background_jobs.db

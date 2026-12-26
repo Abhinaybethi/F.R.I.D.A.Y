@@ -63,7 +63,8 @@ _SCREEN_QUESTION = re.compile(
     r"|what(?:\s+is|\s+are)(?:\s+you)?\s+showing\s+on\s+(?:my|your|the|this)\s+screen"
     r"|\s*(?:look|take\s+a\s+look)\s+at\s+(?:my|the|this|your)\s*screen"
     r"|(?:can|could)\s+you\s+(?:see|describe)\s+(?:my|the|this)\s*screen"
-    r"|what\s+do\s+you\s+see)$",
+    r"|what\s+(?:do\s+)?you\s+see(?:\s+on\s+(?:my|the|this)\s+screen)?"
+    r"|which\s+(?:app|application|window)\s+is\s+(?:open|active|in\s+focus))$",
     re.IGNORECASE | re.VERBOSE,
 )
 

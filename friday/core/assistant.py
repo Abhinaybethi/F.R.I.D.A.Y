@@ -55,6 +55,8 @@ class _FallbackReasoner(Reasoner):
     API key.
     """
 
+    resource_operation = "hosted reasoning"
+
     def __init__(self, primary: Reasoner, fallback: Reasoner):
         self.primary = primary
         self.fallback = fallback
@@ -409,6 +411,13 @@ class Friday:
                 # A previously owned server may have been released while idle.
                 ensure_reasoner_ready = self.server_manager.start
 
+        if ensure_reasoner_ready is not None:
+            start_local = ensure_reasoner_ready
+            def ensure_local():
+                if self.resource_governor.denial("model startup"):
+                    return False
+                return start_local()
+            ensure_reasoner_ready = ensure_local
         if isinstance(self.reasoner, _FallbackReasoner) and ensure_reasoner_ready is not None:
             # Only start the local process after the hosted request actually fails.
             def ensure_fallback():
@@ -431,6 +440,20 @@ class Friday:
         if isinstance(self.reasoner, _FallbackReasoner):
             self.logger.info("[STARTUP] Local llama.cpp fallback enabled")
 
+        self.background_queue = None
+        background_cfg = self.config.get("background", {})
+        if isinstance(background_cfg, dict) and background_cfg.get("enabled") is True:
+            from friday.agents.research_queue import BackgroundResearchQueue
+            from friday.research.config import ResearchConfig
+            research_cfg = self.config.get("research", {})
+            def permit_background():
+                return (not self._dry_run and self._allow_real_execution
+                        and self._permissions.get("search_web", False)
+                        and ResearchConfig.from_mapping(research_cfg).enabled)
+            self.background_queue = BackgroundResearchQueue(
+                background_cfg.get("db_path", ".data/background_jobs.db"),
+                self.resource_governor, lambda: _build_research_agent(research_cfg), permit_background
+            )
         self.conversation_manager = ConversationManager(
             dry_run=self._dry_run,
             allow_real_execution=self._allow_real_execution,
@@ -446,6 +469,7 @@ class Friday:
             resource_governor=self.resource_governor,
             ensure_reasoner_ready=ensure_reasoner_ready,
             model_idle=self.model_idle,
+            background_queue=self.background_queue,
         )
         if getattr(self.conversation_manager, "rag_service", None) and not self.resource_governor.defer_rag_ingest:
             self.conversation_manager.rag_service.start_background_ingest()
@@ -473,6 +497,8 @@ class Friday:
                 stt_config=voice_cfg.get("stt", {}),
                 listening_config=listening_cfg,
                 debug_config=voice_cfg.get("debug", {}),
+                wake_config=voice_cfg.get("standby_wake", {}) if self._wake_word_required else {},
+                wake_word=self.config.get("wake_word", "friday"),
             )
 
             self.wake_word_listener = WakeWordListener(
@@ -736,9 +762,8 @@ class Friday:
         return ""
 
     def run(self):
-        self.tts.speak("Friday online. Listening...")
-
         with self.session_manager:
+            self.tts.speak("Friday online. Listening...")
             self.conversation_manager.start_session()
             pending_barge_in_audio = None
             while True:
@@ -775,6 +800,7 @@ class Friday:
                         transcript = self._command_after_wake(wake_text)
                         if not transcript:
                             # Bare wake, then silence/illegible -> back to standby.
+                            self.conversation_manager.session.end()
                             self.voice_state.transition_to(VoiceState.IDLE)
                             continue
                     else:
@@ -865,6 +891,8 @@ class Friday:
             return
         self._shutdown_done = True
         self.logger.info("[SHUTDOWN] Friday shutting down.")
+        if getattr(self, "background_queue", None) is not None:
+            self.background_queue.close()
         if getattr(self, "model_idle", None) is not None:
             self.model_idle.close()
         if self.tts is not None:

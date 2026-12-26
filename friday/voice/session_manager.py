@@ -46,23 +46,25 @@ class VoiceSessionManager:
     hardware — it only drains stale audio, waits for speech, and transcribes.
     """
 
-    def __init__(self, stt_config=None, listening_config=None, debug_config=None):
+    def __init__(self, stt_config=None, listening_config=None, debug_config=None, wake_config=None, wake_word="friday"):
         self.stt_config = stt_config or {}
         self.listening_config = listening_config or {}
         debug_cfg = debug_config or {}
 
         self.audio = AudioInput()
         self.vad = VoiceActivityDetector()
-        self.stt = SpeechToText(
-            model_size=self.stt_config.get("model", "small.en"),
-            device=self.stt_config.get("device", "cpu"),
-            compute_type=self.stt_config.get("compute_type", "int8"),
-            language=self.stt_config.get("language", "en"),
-            **({"cpu_threads": self.stt_config["cpu_threads"]} if "cpu_threads" in self.stt_config else {}),
-        )
+        from friday.voice.standby_wake import load_wake_gate
+        cfg = wake_config if isinstance(wake_config, dict) else {}
+        self.wake_gate = load_wake_gate(cfg, wake_word)
+        self._unload_stt = cfg.get("unload_stt_on_standby", True) is True
+        self._stt = None
+        # Preserve the established eager path if the optional model is absent.
+        if self.wake_gate is None:
+            self._stt = self._create_stt()
 
         self.max_silence = self.listening_config.get("silence_timeout_seconds", 2.0)
         self.max_listen = self.listening_config.get("command_timeout_seconds", 10.0)
+        self.max_phrase = max(1.0, min(30.0, float(self.listening_config.get("phrase_time_limit_seconds", 8))))
         self._session_active = False
 
         # Debug audio saving (disabled by default)
@@ -72,6 +74,32 @@ class VoiceSessionManager:
             enabled=debug_cfg.get("save_audio", False),
             playback=debug_cfg.get("playback_audio", False),
         )
+
+    def _create_stt(self):
+        return SpeechToText(
+            model_size=self.stt_config.get("model", "small.en"),
+            device=self.stt_config.get("device", "cpu"),
+            compute_type=self.stt_config.get("compute_type", "int8"),
+            language=self.stt_config.get("language", "en"),
+            **({"cpu_threads": self.stt_config["cpu_threads"]} if "cpu_threads" in self.stt_config else {}),
+        )
+
+    @property
+    def stt(self):
+        if getattr(self, "_stt", None) is None:
+            self._stt = self._create_stt()
+        return self._stt
+
+    @stt.setter
+    def stt(self, value):
+        self._stt = value
+
+    def enter_standby(self):
+        if getattr(self, "wake_gate", None) is not None and self._unload_stt:
+            self._stt = None
+
+    def listen_for_wake(self):
+        return self.listen_once(wake_only=True)
 
     # ------------------------------------------------------------------
     # Session lifecycle
@@ -139,7 +167,7 @@ class VoiceSessionManager:
     # Utterance capture
     # ------------------------------------------------------------------
 
-    def listen_once(self, initial_chunks=None) -> str:
+    def listen_once(self, initial_chunks=None, wake_only=False) -> str:
         """
         Wait for a single utterance and return its transcription.
 
@@ -189,6 +217,8 @@ class VoiceSessionManager:
             is_speech = False
             silence_frames = 0
         speech_start_frame = None
+        from collections import deque
+        pre_roll = deque(maxlen=max(1, int(0.192 * self.audio.sample_rate / self.audio.chunk_size)))
 
         max_silence_frames = int(
             (self.max_silence * self.audio.sample_rate) / self.audio.chunk_size
@@ -207,6 +237,9 @@ class VoiceSessionManager:
                 if wait_frames > max_wait_frames:
                     break
 
+            # Hard utterance cap, even in a noisy room with continuous VAD.
+            if is_speech and len(buffer) >= max(1, int(getattr(self, "max_phrase", 8) * self.audio.sample_rate / self.audio.chunk_size)):
+                break
             speech_detected = self.vad.is_speech(chunk)
 
             if speech_detected:
@@ -214,9 +247,12 @@ class VoiceSessionManager:
                     logger.info("[VOICE] Speech detected — LISTENING")
                     is_speech = True
                     speech_start_frame = wait_frames
+                    buffer.extend(pre_roll)
                 silence_frames = 0
                 buffer.append(chunk)
             else:
+                if not is_speech:
+                    pre_roll.append(chunk)
                 if is_speech:
                     buffer.append(chunk)
                     silence_frames += 1
@@ -228,8 +264,16 @@ class VoiceSessionManager:
         if not buffer:
             return ""
 
-        logger.info("[VOICE] TRANSCRIBING")
         audio_data = np.concatenate(buffer)
+        gate = getattr(self, "wake_gate", None)
+        if wake_only and gate is not None:
+            try:
+                if not gate.matches(audio_data, self.audio.sample_rate):
+                    return ""
+            except Exception as exc:
+                logger.warning("[WAKE] Prefilter failed (%s); using Whisper.", type(exc).__name__)
+                self.wake_gate = None
+        logger.info("[VOICE] TRANSCRIBING")
         audio_sec = len(audio_data) / self.audio.sample_rate
 
         # VAD segmentation diagnostics

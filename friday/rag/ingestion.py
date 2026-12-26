@@ -6,7 +6,6 @@ section-aware chunker, and upserts into the persistent collection. Idempotent
 (chunks are keyed by content hash, so re-runs add nothing).
 """
 import os
-import glob
 from typing import List
 
 from friday.rag.models import RAGChunk, RAGConfig
@@ -19,21 +18,30 @@ logger = get_logger(__name__)
 
 
 def discover_sources(config: RAGConfig) -> List[str]:
+    if not config.include_md:
+        return []
     files: List[str] = []
     seen = set()
+    skip = {"node_modules", "venv", "__pycache__", "models", "logs",
+            "output", "reports", "dist", "build", "debug_audio", "archive"}
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     for directory in config.source_dirs:
         if not directory:
             continue
-        if not os.path.isdir(directory):
-            directory = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), directory)
-        for pattern in ("**/*.md", "**/*.markdown", "*.md"):
-            for f in glob.glob(os.path.join(directory, pattern), recursive=True):
-                norm = os.path.normpath(f)
-                if "_index" in norm or os.sep + ".git" + os.sep in norm:
+        directory = directory if os.path.isdir(directory) else os.path.join(root, directory)
+        for current, dirs, names in os.walk(directory, followlinks=False):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in skip
+                       and not os.path.islink(os.path.join(current, d))]
+            for name in names:
+                if name.startswith(".") or not name.lower().endswith((".md", ".markdown")):
                     continue
-                if norm not in seen:
-                    seen.add(norm)
-                    files.append(norm)
+                path = os.path.normpath(os.path.join(current, name))
+                if "_index" in path or os.path.islink(path):
+                    continue
+                canonical = os.path.normcase(os.path.realpath(path))
+                if canonical not in seen:
+                    files.append(path)
+                    seen.add(canonical)
     return sorted(files)
 
 

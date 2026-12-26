@@ -1,14 +1,8 @@
-"""
-Simple, free wake-word detection.
+"""Wake detection shared with the voice session.
 
-Rather than relying on a paid wake-word engine, Friday continuously listens
-in short bursts and checks whether the configured wake word (default:
-"friday") opens what was heard. This is free and works anywhere
-SpeechToText works, at the cost of being slightly less efficient than a
-dedicated wake-word model like Porcupine.
-
-Matching is delegated to :class:`friday.voice.wake.WakeMatcher` so the CLI and
-the dashboard cannot disagree about what a wake word is.
+Use the optional local standby prefilter when installed, then confirm the
+wake phrase using the established Whisper transcript matcher. Legacy sessions
+remain compatible when the optional prefilter is unavailable.
 """
 from friday.voice.session_manager import VoiceSessionManager
 from friday.voice.wake import WakeMatcher
@@ -34,8 +28,12 @@ class WakeWordListener:
     def wait_for_wake_word(self) -> str:
         """Blocks until speech opening with the wake word is heard, then returns the transcript."""
         logger.info("[WAKE] Listening for wake word '%s'...", self.wake_word)
+        standby = getattr(self.session, "enter_standby", None)
+        if callable(standby):
+            standby()
+        capture = getattr(self.session, "listen_for_wake", self.session.listen_once)
         while True:
-            text = self.session.listen_once()
+            text = capture()
             if not text:
                 continue
             if self._opens_with_wake_word(text):
