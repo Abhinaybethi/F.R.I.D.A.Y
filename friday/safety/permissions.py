@@ -22,6 +22,8 @@ _ACTION_PERMISSION_KEY: dict[Action, str] = {
     Action.OPEN_WEBSITE:    "open_website",
     Action.READ_WEBSITE:    "read_website",
     Action.SEARCH_WEB:      "search_web",
+    Action.WEB_SEARCH:      "web_search",
+    Action.READ_PAGE:        "read_page",
     Action.GET_TIME:        "get_time",
     Action.FIND_FILE:       "find_file",
     Action.OPEN_FILE:       "open_file",

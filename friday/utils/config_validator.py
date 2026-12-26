@@ -20,6 +20,8 @@ VALID_PERMISSION_KEYS = {
     "open_folder",
     "open_website",
     "search_web",
+    "web_search",
+    "read_page",
     "get_time",
     "find_file",
     "open_file",

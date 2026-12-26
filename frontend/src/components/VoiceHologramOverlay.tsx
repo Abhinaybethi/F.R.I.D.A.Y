@@ -56,12 +56,12 @@ const ASSISTANT_STAGE: Record<string, HologramStage | null> = {
 };
 
 const STAGE_INTENSITY: Record<HologramStage, number> = {
-  LISTENING: 0.45,
-  PROCESSING: 0.7,
-  EXECUTING: 0.85,
-  RESPONDING: 1,
-  WAITING_FOR_CONFIRMATION: 0.5,
-  INTERRUPTED: 0.9,
+  LISTENING: 0.32,
+  PROCESSING: 0.55,
+  EXECUTING: 0.7,
+  RESPONDING: 0.85,
+  WAITING_FOR_CONFIRMATION: 0.4,
+  INTERRUPTED: 0.75,
 };
 
 const STAGE_LABEL: Record<HologramStage, string> = {

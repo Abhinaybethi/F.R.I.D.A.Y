@@ -4,6 +4,9 @@ UNIT — ResearchRouter (Phase 1).
 Pin the deterministic decide() behaviour: local queries must NOT trigger web
 research, current-information / news / explicit-search queries MUST, and
 generated query plans stay small.
+
+Per STEP 5, factual question starters (who, when, where, what, which, how
+many, how old) always trigger web search BEFORE the model answers.
 """
 import os
 import sys
@@ -27,34 +30,50 @@ def _decide(query):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("query", [
+    "What did I ask you previously?",
+    "What was my previous question?",
+    "Do you remember what I said?",
+    "Is it true that the Earth is round?",
+    "What do you think about climate change?",
+    "What are your thoughts on AI?",
+])
+def test_context_and_opinion_queries_never_triggers_web(query):
+    decision = _decide(query)
+    assert decision.needs_web is False, query
+    assert decision.search_queries == [], query
+
+
+# ---------------------------------------------------------------------------
+# Should search (factual question starters)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("query", [
     "What is a binary tree?",
     "Explain REST API.",
     "What is Python?",
     "What is dependency injection?",
     "Explain polymorphism.",
     "What is JWT?",
-    "What is the difference between PUT and PATCH?",
-    "Explain this code.",
-    "What did I ask you previously?",
     "Who is the president of Britain?",
-])
-def test_local_knowledge_never_triggers_web(query):
-    decision = _decide(query)
-    assert decision.needs_web is False, query
-    assert decision.search_queries == [], query
-
-
-@pytest.mark.parametrize("query", [
     "What is a linked list?",
     "How does an LLM work?",
     "Define recursion.",
+    "When was Prabhas born?",
+    "Where do the Kakatiyas live?",
+    "Who is Anaswara Rajan?",
 ])
-def test_static_concepts_stay_local(query):
-    assert _decide(query).needs_web is False
+def test_factual_questions_always_triggers_web(query):
+    decision = _decide(query)
+    assert decision.needs_web is True, query
+    assert decision.search_queries, query
+    assert decision.query_type in (
+        QueryType.GENERAL_KNOWLEDGE.value,
+        QueryType.UNKNOWN.value,
+    ), query
 
 
 # ---------------------------------------------------------------------------
-# Should search
+# Current information / news should search
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("query", [

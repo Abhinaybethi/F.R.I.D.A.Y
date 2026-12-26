@@ -135,10 +135,9 @@ def test_provider_wraps_client_errors(monkeypatch):
 
     monkeypatch.setattr(mod, "_load_ddgs_client", lambda: _BoomClient)
     provider = DuckDuckGoSearchProvider(api_key="")
-    with pytest.raises(SearchError) as exc_info:
-        provider.search("things", max_results=5, timeout=10, freshness=None)
-    assert exc_info.value.error_type == "provider_error"
-    assert exc_info.value.retryable is False
+    # Provider failures return [] instead of raising (STEP 1)
+    results = provider.search("things", max_results=5, timeout=10, freshness=None)
+    assert results == []
 
 
 def test_provider_maps_empty_to_results(monkeypatch):

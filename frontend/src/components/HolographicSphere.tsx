@@ -466,7 +466,8 @@ export function HolographicSphere({
     const draw = (time: number, delta: number) => {
       const palette = THEMES[themeRef.current] ?? THEMES.gold;
       const energyNow = energyRef.current;
-      const brightness = 0.75 + energyNow * 0.35;
+      // Dimmed for lower visual intensity: idle ~0.5, active ~0.75.
+      const brightness = 0.5 + energyNow * 0.25;
 
       // Simulation: activity decay, spontaneous firing, signal travel.
       for (const node of model.nodes) {
@@ -895,7 +896,7 @@ export function HolographicSphere({
             node.sy,
             haloRadius,
           );
-          halo.addColorStop(0, `rgba(${palette.amb},${0.55 * node.a})`);
+          halo.addColorStop(0, `rgba(${palette.amb},${0.4 * node.a})`);
           halo.addColorStop(1, `rgba(${palette.amb},0)`);
           hx.globalAlpha = 1;
           hx.fillStyle = halo;
@@ -925,7 +926,7 @@ export function HolographicSphere({
         centerY,
         radius * 1.9,
       );
-      ambient.addColorStop(0, `rgba(${palette.amb},0.14)`);
+      ambient.addColorStop(0, `rgba(${palette.amb},0.08)`);
       ambient.addColorStop(1, `rgba(${palette.amb},0)`);
       ctx.globalCompositeOperation = "source-over";
       ctx.fillStyle = ambient;

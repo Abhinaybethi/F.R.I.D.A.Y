@@ -71,6 +71,7 @@ class ResearchDecision:
     confidence: float = 0.0
     search_queries: list = field(default_factory=list)
     explicit_request: bool = False
+    clarification: str = ""
 
 
 @dataclass

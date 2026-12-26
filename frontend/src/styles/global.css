@@ -1858,9 +1858,9 @@ table.data tr:hover td {
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 48%,
-    rgba(var(--holo-soft), 0.2),
-    rgba(var(--holo-core), 0.16) 22%,
-    rgba(var(--holo-deep), 0.08) 46%,
+    rgba(var(--holo-soft), 0.12),
+    rgba(var(--holo-core), 0.09) 22%,
+    rgba(var(--holo-deep), 0.05) 46%,
     transparent 68%
   );
   filter: blur(36px);
@@ -1885,8 +1885,8 @@ table.data tr:hover td {
   --sphere-size: min(800px, 88vh) !important;
   margin: 0;
   animation: hologram-float 4.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 34px rgba(var(--holo-core), 0.6))
-    drop-shadow(0 0 96px rgba(var(--holo-deep), 0.44));
+  filter: drop-shadow(0 0 24px rgba(var(--holo-core), 0.45))
+    drop-shadow(0 0 72px rgba(var(--holo-deep), 0.32));
 }
 
 /* Soft pool of warm light where the reflection meets the floor. */
@@ -1899,8 +1899,8 @@ table.data tr:hover td {
   border-radius: 50%;
   background: radial-gradient(
     ellipse at 50% 40%,
-    rgba(var(--holo-core), 0.32),
-    rgba(var(--holo-deep), 0.14) 40%,
+    rgba(var(--holo-core), 0.22),
+    rgba(var(--holo-deep), 0.1) 40%,
     transparent 70%
   );
   filter: blur(28px);

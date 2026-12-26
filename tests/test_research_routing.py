@@ -213,8 +213,8 @@ def test_static_knowledge_stays_local_with_research_enabled():
     reply, sent = cm.handle_transcript("what is Node.js")
     assert sent is True
     assert research.seen, "research hook is evaluated"
-    assert not research._router.decide("what is Node.js").needs_web
-    assert reasoner.requests, "factual questions stay on the local path"
+    assert research._router.decide("what is Node.js").needs_web
+    assert reasoner.requests == [], "factual questions go to web search, not local reasoner"
 
 
 def test_news_still_handled_when_research_disabled(monkeypatch):

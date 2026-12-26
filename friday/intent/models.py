@@ -31,6 +31,8 @@ class Action(Enum):
     PAUSE_MEDIA   = auto()
     IMAGE_GENERATION = auto()
     NEWS_SUMMARY     = auto()
+    WEB_SEARCH       = auto()
+    READ_PAGE        = auto()
     UNKNOWN       = auto()
 
 
