@@ -13,13 +13,15 @@ logger = get_logger(__name__)
 
 
 class TextToSpeech:
-    def __init__(self, engine="piper", fallback_engine="kokoro", voice="af_heart", speed=1.0, device="auto"):
+    def __init__(self, engine="piper", fallback_engine="kokoro", voice="af_heart", speed=1.0, device="auto", lazy_fallback=False):
         self.engine_name = engine
         self.fallback_engine = fallback_engine
         self.voice = voice
         self.speed = speed
         self.kokoro = None
         self.piper = None
+        self.lazy_fallback = bool(lazy_fallback)
+        self._fallback_load_attempted = False
         self._is_speaking = False
         import threading
         self.abort_event = threading.Event()
@@ -33,9 +35,9 @@ class TextToSpeech:
         self.piper_model = tts_cfg.get("piper_model", "models/tts/piper/en_US-lessac-low.onnx")
         self.piper_config = tts_cfg.get("piper_config", "models/tts/piper/en_US-lessac-low.onnx.json")
         
-        if engine == "kokoro" or fallback_engine == "kokoro":
+        if engine == "kokoro" or (not self.lazy_fallback and fallback_engine == "kokoro"):
             self._init_kokoro()
-        if engine == "piper" or fallback_engine == "piper":
+        if engine == "piper" or (not self.lazy_fallback and fallback_engine == "piper"):
             self._init_piper()
 
     def _init_kokoro(self):
@@ -131,23 +133,22 @@ class TextToSpeech:
         Run the primary engine, falling back ONLY when it produced no audio
         (units == 0). Returns (units, synthesis_seconds, playback_seconds).
         """
-        primaries = []
-        if self.engine_name == "kokoro" and self.kokoro is not None:
-            primaries.append(("kokoro", self._speak_kokoro))
-        elif self.engine_name == "piper" and self.piper is not None:
-            primaries.append(("piper", self._speak_piper))
-
-        fallbacks = []
-        if self.fallback_engine == "kokoro" and self.kokoro is not None:
-            fallbacks.append(("kokoro", self._speak_kokoro))
-        elif self.fallback_engine == "piper" and self.piper is not None:
-            fallbacks.append(("piper", self._speak_piper))
-
         tried = set()
-        for name, method in primaries + fallbacks:
-            if name in tried:
+        for name in (self.engine_name, self.fallback_engine):
+            if name in tried or self.abort_event.is_set():
                 continue
             tried.add(name)
+            if name not in ("kokoro", "piper"):
+                continue
+            if getattr(self, name, None) is None:
+                if (name == self.fallback_engine and name != self.engine_name
+                        and getattr(self, "lazy_fallback", False)
+                        and not self._fallback_load_attempted):
+                    self._fallback_load_attempted = True
+                    getattr(self, "_init_" + name)()
+                if getattr(self, name, None) is None:
+                    continue
+            method = getattr(self, "_speak_" + name)
             try:
                 units, synth_seconds, playback_seconds = method(text)
             except Exception as e:

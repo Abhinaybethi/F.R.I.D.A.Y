@@ -1448,6 +1448,8 @@ class ConversationManager:
         system_commands_enabled: Optional[bool] = None,
         system_commands_router=None,
         transcript_quality_enabled: bool = True,
+        resource_governor=None,
+        ensure_reasoner_ready=None,
     ):
         self.state_machine = StateMachine(ConversationState.IDLE)
         self.context = ConversationContext()
@@ -1455,6 +1457,8 @@ class ConversationManager:
         self.dry_run = dry_run
         self.allow_real_execution = allow_real_execution
         self.reasoner = reasoner or OllamaReasoner()
+        self.resource_governor = resource_governor
+        self.ensure_reasoner_ready = ensure_reasoner_ready
         # None means "use registry defaults" (all enabled) — backward compatible
         self.permissions = permissions
         self.rag_service = rag_service
@@ -1784,6 +1788,20 @@ class ConversationManager:
 
         return ""
 
+    def _resource_denial(self, operation: str) -> Optional[str]:
+        if self.resource_governor is not None:
+            return self.resource_governor.denial(operation)
+        return None
+
+    def _reasoner_ready(self) -> bool:
+        if not self.reasoner:
+            return False
+        if self.reasoner.is_available():
+            return True
+        if self.ensure_reasoner_ready is not None:
+            return bool(self.ensure_reasoner_ready())
+        return False
+
     def _build_rag_context(self, resolved_text: str) -> str:
         """Retrieve RAG context for a chat turn; '' when disabled or degraded."""
         if not self.rag_service or not getattr(self.rag_service, "config", None):
@@ -1791,6 +1809,8 @@ class ConversationManager:
         if not self.rag_service.config.enabled:
             return ""
         if self._reasoner_supports_rag() is False:
+            return ""
+        if self._resource_denial("knowledge retrieval"):
             return ""
         try:
             history = [{"transcript": t.get("transcript", ""), "response": t.get("response", "")}
@@ -1955,6 +1975,12 @@ class ConversationManager:
                     decision = _decide(query)
                 except Exception:  # noqa: BLE001 - optional observability hook
                     decision = None
+            # Check precise research intent before applying the resource gate.
+            # Ordinary local commands must not become a research deferral.
+            if decision is not None and decision.needs_web:
+                denied = self._resource_denial("live research")
+                if denied:
+                    return self._respond(denied)
             response = self.research_agent.research(query)
         except Exception as exc:  # noqa: BLE001 - research is optional
             logger.warning("[RESEARCH] agent raised %s: %s", type(exc).__name__, exc)
@@ -2044,9 +2070,15 @@ class ConversationManager:
         Reasoner CHAT mode for knowledge questions and casual conversation.
         Never routes simple deterministic commands through the model.
         """
-        if self.reasoner and self.reasoner.is_available():
+        denied = self._resource_denial("model inference")
+        if denied:
+            return self._respond(denied)
+        if self._reasoner_ready():
             try:
                 retrieval_context = self._build_rag_context(resolved_text)
+                denied = self._resource_denial("model inference")
+                if denied:
+                    return self._respond(denied)
                 if retrieval_context:
                     reasoned = self.reasoner.request(
                         resolved_text, st_context, mode="chat",
@@ -2380,6 +2412,16 @@ class ConversationManager:
         self.state_machine.transition_to(ConversationState.PROCESSING)
         st_context = self._get_short_term_context()
 
+        # Mode changes are local, and are intentionally checked only after the
+        # existing confirmation state has been handled.
+        if self.resource_governor is not None:
+            previous_mode = self.resource_governor.mode
+            resource_reply = self.resource_governor.command(transcript)
+            if resource_reply is not None:
+                if previous_mode != self.resource_governor.mode and self.resource_governor.mode in ("gaming", "entertainment"):
+                    self.session.end()  # return to the wake-word gate
+                return self._respond(resource_reply)
+
         # Deterministic request classification (no LLM).
         cls = log_class(transcript, classify(transcript))
 
@@ -2431,6 +2473,9 @@ class ConversationManager:
                     if validate(live_intent) != Policy.SAFE:
                         live_query = None
                     else:
+                        denied = self._resource_denial("live research")
+                        if denied:
+                            return self._respond(denied)
                         self.context.last_intent = live_intent
                         self.context.live_topic = live_query.rstrip("?!. ")
                         logger.info(
@@ -2460,6 +2505,9 @@ class ConversationManager:
                     live_lq = f"latest news about {ref.entity}"
                     live_intent = route(f"search for {live_lq}")
                     if live_intent.action == Action.SEARCH_WEB and validate(live_intent) == Policy.SAFE:
+                        denied = self._resource_denial("live research")
+                        if denied:
+                            return self._respond(denied)
                         self.context.last_intent = live_intent
                         self.context.live_topic = ref.entity
                         logger.info(
@@ -2564,7 +2612,11 @@ class ConversationManager:
             intent,
             is_in_confirmation=(self.state == ConversationState.WAITING_FOR_CONFIRMATION),
         )
-        if call_reasoner and self.reasoner and self.reasoner.is_available():
+        if call_reasoner:
+            denied = self._resource_denial("model inference")
+            if denied:
+                return self._respond(denied)
+        if call_reasoner and self._reasoner_ready():
             logger.info("[REASONER] %s -> invoking reasoner layer", gating_reason)
             # Conversational reference resolution for unclassified / context-reference
             # turns ("tell me more about him", "who is he") before the local model.
@@ -2581,6 +2633,9 @@ class ConversationManager:
                 self.context.last_resolved_query = resolved_text
                 self.context.last_resolution_status = ref.status
                 self.context.activate_entity(ref.entity, ref.entity_type)
+            denied = self._resource_denial("model inference")
+            if denied:
+                return self._respond(denied)
             try:
                 # Informational / unclassified phrasing always goes to the
                 # reasoner in CHAT mode. Mode=action would send a bare natural-

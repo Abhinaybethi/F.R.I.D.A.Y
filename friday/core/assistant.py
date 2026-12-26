@@ -23,6 +23,7 @@ from friday.core.wake_word import WakeWordListener
 from friday.core.conversation import ConversationManager, ConversationState
 from friday.core.natural_conversation import NaturalConversationRouter
 from friday.core.system_commands import DeterministicSystemRouter
+from friday.core.resource_governor import ResourceGovernor, ManagedModelIdle
 from friday.voice.state_machine import VoiceState, VoiceStateMachine
 from friday.intent.normalizer import normalize
 from friday.reasoning.interface import Reasoner
@@ -134,6 +135,8 @@ class Friday:
             self.logger.warning("[STARTUP] Config warning: %s", w)
 
         self.text_mode = text_mode
+        self.resource_governor = ResourceGovernor(self.config.get("resources"))
+        self.model_idle = None
         # Explicit voice lifecycle state machine (IDLE/WAKE/CMD/PROCESS/EXECUTING/SPEAKING).
         self.voice_state = VoiceStateMachine()
 
@@ -149,10 +152,12 @@ class Friday:
 
         reasoning_cfg = self.config.get("reasoning", {})
         self.reasoner = _build_reasoner(reasoning_cfg)
-        provider = reasoning_cfg.get("provider", "llamacpp")
+        selected_provider = os.environ.get("FRIDAY_REASONING_PROVIDER", "").strip().lower() or reasoning_cfg.get("provider", "llamacpp")
+        provider = "ollama" if selected_provider == "ollama" else "llamacpp"
 
         # Manage the llama.cpp server lifecycle when llamacpp provider is selected.
         self.server_manager = None
+        ensure_reasoner_ready = None
         if provider == "llamacpp":
             server_cfg = reasoning_cfg.get("server", {})
             self.server_manager = LlamaCppServerManager(
@@ -162,15 +167,26 @@ class Friday:
                 context_size=int(server_cfg.get("context_size", 2048)),
                 auto_start=bool(server_cfg.get("auto_start", True)),
                 startup_timeout=float(server_cfg.get("startup_timeout", 60)),
+                threads=server_cfg.get("threads"),
             )
             skip_start = os.environ.get("FRIDAY_SKIP_LLAMACPP_STARTUP", "").strip().lower() in ("1", "true", "yes")
             if skip_start:
                 self.logger.info("[STARTUP] Skipping llama.cpp server auto-start (env override)")
+            elif self.resource_governor.lazy_model_start:
+                self.logger.info("[STARTUP] Lazy llama.cpp startup; model starts on the first admitted request.")
+                ensure_reasoner_ready = self.server_manager.start
+            elif self.resource_governor.denial("model startup"):
+                self.logger.info("[STARTUP] Model start deferred due to resource mode or pressure.")
+                ensure_reasoner_ready = self.server_manager.start
             elif self.server_manager.start():
                 self.logger.info("[STARTUP] Reasoner server ready")
             else:
                 self.logger.warning("[STARTUP] llama.cpp reasoning server unavailable")
                 self.logger.warning("[STARTUP] Deterministic commands remain operational")
+            if self.resource_governor.enabled and not skip_start:
+                self.model_idle = ManagedModelIdle(self.server_manager, self.resource_governor)
+                # A previously owned server may have been released while idle.
+                ensure_reasoner_ready = self.server_manager.start
 
         self.logger.info(
             "[STARTUP] Reasoning provider: %s (model=%s endpoint=%s)",
@@ -187,8 +203,10 @@ class Friday:
             research_agent=_build_research_agent(self.config.get("research", {})),
             natural_conversation_router=NaturalConversationRouter.from_config(self.config),
             system_commands_router=DeterministicSystemRouter.from_config(self.config),
+            resource_governor=self.resource_governor,
+            ensure_reasoner_ready=ensure_reasoner_ready,
         )
-        if getattr(self.conversation_manager, "rag_service", None):
+        if getattr(self.conversation_manager, "rag_service", None) and not self.resource_governor.defer_rag_ingest:
             self.conversation_manager.rag_service.start_background_ingest()
 
         # Text mode skips all voice components (mic/VAD/STT/TTS/wake-word).
@@ -205,6 +223,7 @@ class Friday:
                 voice=tts_cfg.get("voice", "af_heart"),
                 speed=tts_cfg.get("speed", 1.0),
                 device=tts_cfg.get("device", "auto"),
+                lazy_fallback=self.resource_governor.enabled,
             )
             self.tts.warmup()
 
@@ -246,7 +265,13 @@ class Friday:
             return "", True
 
         self.logger.info("[ASSISTANT] Processing request: %r", transcript)
-        response, keep_running = self.conversation_manager.handle_transcript(transcript)
+        if getattr(self, "model_idle", None) is not None:
+            self.model_idle.begin_turn()
+        try:
+            response, keep_running = self.conversation_manager.handle_transcript(transcript)
+        finally:
+            if getattr(self, "model_idle", None) is not None:
+                self.model_idle.end_turn()
         self.logger.info("[ASSISTANT] Final response: %r", response)
         return response, keep_running
 
@@ -555,6 +580,8 @@ class Friday:
             return
         self._shutdown_done = True
         self.logger.info("[SHUTDOWN] Friday shutting down.")
+        if getattr(self, "model_idle", None) is not None:
+            self.model_idle.close()
         if self.tts is not None:
             self.tts.stop()
         self.conversation_manager.stop_session()

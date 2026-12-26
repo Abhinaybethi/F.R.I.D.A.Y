@@ -66,9 +66,11 @@ class SpeechToText:
         device: str = "cpu",
         compute_type: str = "int8",
         language: str = "en",
+        cpu_threads: int | None = None,
     ):
         self.language = language
         self.model_size = model_size
+        self.cpu_threads = cpu_threads if type(cpu_threads) is int and 1 <= cpu_threads <= 32 else None
         self.model: WhisperModel | None = None
 
         # Resolve device BEFORE loading the model so we never touch CUDA if it's broken
@@ -106,7 +108,8 @@ class SpeechToText:
                 "[STT] Loading faster-whisper '%s' on %s / %s ...",
                 self.model_size, device, compute_type,
             )
-            m = WhisperModel(self.model_size, device=device, compute_type=compute_type)
+            options = {"cpu_threads": self.cpu_threads} if device == "cpu" and self.cpu_threads else {}
+            m = WhisperModel(self.model_size, device=device, compute_type=compute_type, **options)
             logger.info("[STT] Model loaded successfully.")
             return m
         except Exception as e:

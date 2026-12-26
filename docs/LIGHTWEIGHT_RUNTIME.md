@@ -1,0 +1,58 @@
+# Lightweight runtime for shared Windows laptops
+
+The default configuration is tuned conservatively for a 16 GB RAM laptop.
+No extra agent framework, Docker, VM, vision model, or browser is installed by
+this change. Existing permissions and dry-run settings are not relaxed.
+
+## Voice or text controls
+
+- `resource status`: show the selected resource mode and sampled CPU/available RAM.
+- `switch to developer mode`: default interactive mode, subject to pressure checks.
+- `switch to agent mode`: opt into the same conservative resource admission policy
+  for complex work. It does not enable new tools or unlimited concurrent jobs.
+- `switch to gaming mode`: defer new model inference and automatic live research.
+- `switch to entertainment mode`: same conservative deferral; return to wake-gated
+  standby when wake-word gating is enabled.
+- `switch to developer mode`: resume expensive tasks when resources are available.
+
+A deferred request is **not** silently queued or reported as completed; retry it
+when ready. Local deterministic commands, confirmation, session controls and
+time queries remain available. Explicit application/browser actions still follow
+the existing permission checks and may open visible windows.
+
+## Resource policy
+
+`resources.enabled` toggles the governor. `min_available_mb: 3072` and
+`max_cpu_percent: 85` are initial, configurable admission thresholds rather than
+hard OS limits. Missing or invalid telemetry defers expensive work. CPU sampling
+uses nonblocking psutil measurements and can be less accurate on the first call.
+There is no continuous utilization polling and no GPU/VRAM measurement.
+
+With `resources.lazy_model_start: true`, Friday waits until a permitted reasoning
+request to start its configured local llama.cpp server. Existing external servers
+are never stopped, restarted, or reconfigured. The existing `auto_start` config
+and `FRIDAY_SKIP_LLAMACPP_STARTUP` override still apply. An owned server is reclaimed
+after 90 idle seconds (configurable) or when a turn ends in restricted mode or
+under resource pressure; it can start again on an admitted request. This can
+increase the first response latency after idle.
+
+RAG auto-ingestion is deferred from startup to the first retrieval that needs it.
+The primary TTS engine is loaded as before, while its fallback is loaded only
+when necessary. CPU speech recognition uses three configured workers; spawned
+llama.cpp uses four CPU inference threads. These are not process-wide CPU quotas,
+and do not change an externally provided model server.
+
+## Validation and limits
+
+Use `python -m pytest tests/test_resource_governor.py` to check deterministic
+admission, resource controls, manual-mode transitions and model lifecycle.
+Run the existing test suite in a Windows environment with project model assets
+and audio hardware for physical voice verification.
+
+This increment does not implement game detection, a virtual desktop, headless
+computer-use/browser automation, autonomous background task execution, GPU
+profiling, or preemption of an inference request that has already started.
+The existing always-listening speech pipeline can still use CPU, including in
+gaming mode; a dedicated wake-word model or push-to-talk mode is a future step.
+Measure actual game frame rates, RAM, CPU, VRAM and latency on the target laptop
+before claiming a performance improvement.

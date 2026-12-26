@@ -6,6 +6,15 @@ The system is designed around a **local-first architecture**: speech processing 
 
 ---
 
+## Lightweight resource modes
+
+The default runtime defers model startup and RAG ingestion, loads the TTS
+fallback only when needed, and admits costly work only when sufficient CPU and
+RAM are available. Say **"resource status"**, **"switch to gaming mode"**,
+**"switch to entertainment mode"**, or **"switch to developer mode"**.
+See [Lightweight runtime](docs/LIGHTWEIGHT_RUNTIME.md) for exact policies,
+configuration, and current limitations.
+
 ## 🚀 Current Architecture
 
 ```text

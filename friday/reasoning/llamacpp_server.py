@@ -30,6 +30,7 @@ class LlamaCppServerManager:
         auto_start: bool = True,
         startup_timeout: float = 60.0,
         health_timeout: float = 3.0,
+        threads: int | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.model_path = model_path
@@ -38,6 +39,7 @@ class LlamaCppServerManager:
         self.auto_start = auto_start
         self.startup_timeout = startup_timeout
         self.health_timeout = health_timeout
+        self.threads = threads if type(threads) is int and 1 <= threads <= 64 else None
 
         self._process: subprocess.Popen | None = None
         self.started_by_friday = False
@@ -78,13 +80,16 @@ class LlamaCppServerManager:
         """
         Ensure a llama.cpp server is reachable.
 
-        - If already healthy: do nothing (server NOT owned by F.R.I.D.A.Y).
+        - If already healthy: reuse it; ownership is preserved.
         - If auto_start enabled: spawn the server and wait for readiness.
         - Returns True if reasoning is available afterwards.
         """
+        if self._process is not None and self._process.poll() is not None:
+            self._process = None
+            self.started_by_friday = False
         if self.is_already_running():
             logger.info("[LLAMACPP-SERVER] Server already running at %s", self.base_url)
-            self.started_by_friday = False
+            # Preserve ownership if this is the same already-running process.
             return True
 
         if not self.auto_start:
@@ -126,6 +131,8 @@ class LlamaCppServerManager:
             "--host", "127.0.0.1",
             "--port", "8080",
         ]
+        if self.threads is not None:
+            cmd.extend(["--threads", str(self.threads)])
         logger.info("[LLAMACPP-SERVER] Starting server: %s", " ".join(cmd))
 
         try:
