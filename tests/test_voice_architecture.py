@@ -339,15 +339,37 @@ def test_shutdown_is_ownership_aware(friday_factory):
 # STEP 3 / 9.8 â€” main startup auto-starts the server exactly once
 # ---------------------------------------------------------------------------
 
-def test_startup_autostarts_server_once(friday_factory, monkeypatch):
+def test_startup_autostarts_server_once(monkeypatch, tmp_path):
+    # Eager startup remains available for the legacy (resource governor off) mode.
+    import yaml
     monkeypatch.delenv("FRIDAY_SKIP_LLAMACPP_STARTUP", raising=False)
-    friday, reasoner, session, tts, spy = friday_factory(text_mode=True)
+    config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
+    config["resources"]["enabled"] = False
+    path = tmp_path / "legacy.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    friday = assistant_mod.Friday(config_path=str(path), text_mode=True)
 
     assert isinstance(friday.server_manager, FakeServerManager)
     assert friday.server_manager.start_calls == 1, "Server auto-start must fire exactly once"
-    # A second instance must NOT reuse/duplicate the first manager's process.
-    friday2 = assistant_mod.Friday(config_path=str(ROOT / "config.yaml"), text_mode=True)
+    friday2 = assistant_mod.Friday(config_path=str(path), text_mode=True)
     assert friday2.server_manager is not friday.server_manager
+    friday.shutdown()
+    friday2.shutdown()
+
+
+def test_lightweight_startup_waits_for_reasoning(friday_factory, monkeypatch):
+    from friday.core.resource_governor import ResourceSnapshot
+    monkeypatch.delenv("FRIDAY_SKIP_LLAMACPP_STARTUP", raising=False)
+    friday, reasoner, session, tts, spy = friday_factory(text_mode=True)
+    friday.resource_governor._sampler = lambda: ResourceSnapshot(8000, 10)
+    assert friday.server_manager.start_calls == 0
+    friday._process_transcript("what time is it")
+    assert friday.server_manager.start_calls == 0
+    monkeypatch.setattr(reasoner, "is_available", lambda: False)
+    friday._process_transcript("explain how databases work")
+    assert friday.server_manager.start_calls == 1
+    assert reasoner.requests
+    friday.shutdown()
 
 
 # ---------------------------------------------------------------------------

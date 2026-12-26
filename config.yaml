@@ -92,6 +92,7 @@ voice:
     model: "small.en"
     device: "auto"              # auto = CUDA on NVIDIA GPUs, otherwise CPU int8
     compute_type: "int8"        # overridden to float16 on CUDA
+    cpu_threads: 3          # bounded STT worker count on a shared laptop
     language: "en"
   tts:
     engine: "piper"
@@ -139,6 +140,7 @@ reasoning:
     executable: "llama-server"
     context_size: 2048
     startup_timeout: 60
+    threads: 4               # leave CPU capacity for other projects and games
 
 rag:
   enabled: true
@@ -199,3 +201,13 @@ logging:
 ui:
   status_engine: true
   tray_enabled: true
+
+# Lightweight local-first defaults for a 16 GB shared Windows laptop.
+resources:
+  enabled: true
+  mode: developer              # developer | agent | gaming | entertainment
+  min_available_mb: 3072       # reserve at least 3 GiB before heavy work
+  max_cpu_percent: 85          # defer new expensive tasks under CPU pressure
+  lazy_model_start: true       # no model process until a reasoning request
+  defer_rag_ingest: true       # no eager embedding/index ingestion at startup
+  idle_unload_seconds: 90      # reclaim only Friday-owned llama.cpp after idle
