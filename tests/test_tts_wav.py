@@ -35,3 +35,17 @@ def test_multi_sentence_wav_does_not_reuse_writer():
         assert wav_file.getnframes() == 200
         assert wav_file.getframerate() == 16000
     assert tts.piper.calls == 2
+
+
+def test_wav_lazy_fallback_loads_when_primary_unavailable(monkeypatch):
+    tts = object.__new__(TextToSpeech)
+    tts.engine_name = "kokoro"
+    tts.fallback_engine = "piper"
+    tts.kokoro = None
+    tts.piper = None
+    tts.lazy_fallback = True
+    tts._fallback_load_attempted = False
+    monkeypatch.setattr(tts, "_init_piper", lambda: setattr(tts, "piper", _FakePiper()))
+    data = tts.synthesize_wav("Hello there.")
+    assert data.startswith(b"RIFF")
+    assert tts._fallback_load_attempted

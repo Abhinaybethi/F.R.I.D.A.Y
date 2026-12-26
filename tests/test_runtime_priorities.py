@@ -519,3 +519,50 @@ def test_p3_bulk_fallback_estimates_tokens():
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
+
+def test_lightweight_tts_loads_fallback_only_when_needed():
+    from unittest.mock import Mock
+    tts = _tts(lazy_fallback=True, _fallback_load_attempted=False, kokoro=None)
+    tts._speak_piper = Mock(return_value=(1, 0.1, 0.2))
+    tts._init_kokoro = Mock(side_effect=lambda: setattr(tts, "kokoro", object()))
+    tts._speak_kokoro = Mock(return_value=(1, 0.1, 0.2))
+    assert tts._synthesize("test")[0] == 1
+    tts._init_kokoro.assert_not_called()
+    tts._speak_piper.return_value = (0, 0.0, 0.0)
+    assert tts._synthesize("try again")[0] == 1
+    tts._init_kokoro.assert_called_once()
+    tts._speak_kokoro.assert_called_once()
+
+
+def test_lightweight_tts_does_not_load_fallback_on_interrupt():
+    from unittest.mock import Mock
+    tts = _tts(lazy_fallback=True, _fallback_load_attempted=False, kokoro=None)
+    tts._init_kokoro = Mock()
+    tts.abort_event.set()
+    assert tts._synthesize("cancelled") == (0, 0.0, 0.0)
+    tts._init_kokoro.assert_not_called()
+
+
+def test_lightweight_stt_limit_applies_only_to_cpu(monkeypatch):
+    from friday.voice.speech_to_text import SpeechToText
+    from unittest.mock import Mock
+    model = Mock()
+    load = Mock(return_value=model)
+    monkeypatch.setattr("friday.voice.speech_to_text.WhisperModel", load)
+    monkeypatch.setattr(SpeechToText, "_warmup", lambda self: None)
+    SpeechToText(device="cpu", cpu_threads=3)
+    load.assert_called_once_with("small.en", device="cpu", compute_type="int8", cpu_threads=3)
+    load.reset_mock()
+    SpeechToText(device="cuda", compute_type="float16", cpu_threads=3)
+    load.assert_called_once_with("small.en", device="cuda", compute_type="float16")
+
+
+def test_lightweight_tts_constructor_skips_eager_fallback(monkeypatch):
+    from friday.voice.text_to_speech import TextToSpeech
+    from unittest.mock import Mock
+    primary, fallback = Mock(), Mock()
+    monkeypatch.setattr(TextToSpeech, "_init_piper", primary)
+    monkeypatch.setattr(TextToSpeech, "_init_kokoro", fallback)
+    TextToSpeech(lazy_fallback=True)
+    primary.assert_called_once()
+    fallback.assert_not_called()

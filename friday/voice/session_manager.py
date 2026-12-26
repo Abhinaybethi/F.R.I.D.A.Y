@@ -58,6 +58,7 @@ class VoiceSessionManager:
             device=self.stt_config.get("device", "cpu"),
             compute_type=self.stt_config.get("compute_type", "int8"),
             language=self.stt_config.get("language", "en"),
+            **({"cpu_threads": self.stt_config["cpu_threads"]} if "cpu_threads" in self.stt_config else {}),
         )
 
         self.max_silence = self.listening_config.get("silence_timeout_seconds", 2.0)

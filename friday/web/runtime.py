@@ -142,6 +142,8 @@ class DashboardRuntime:
             valid, cfg, warnings = False, raw, [f"Config validation failed: {exc}"]
         self.raw_config = raw
         self.config = cfg
+        from friday.core.resource_governor import ResourceGovernor
+        self._resource_governor = ResourceGovernor(cfg.get("resources"))
         self.warnings = list(warnings or [])
         self.state = "ready" if valid else "degraded"
 
@@ -703,6 +705,15 @@ class DashboardRuntime:
     # ------------------------------------------------------------------
     # Image generation
     # ------------------------------------------------------------------
+    def _governor(self):
+        # Reuse the conversation's selected mode once that assistant exists.
+        return getattr(self._assistant, "resource_governor", None) or self._resource_governor
+
+    def _admit_expensive(self, operation):
+        denied = self._governor().denial(operation)
+        if denied:
+            raise RuntimeError(denied)
+
     def generate_image(
         self,
         prompt: str,
@@ -711,6 +722,7 @@ class DashboardRuntime:
         steps: Optional[int] = None,
         seed: Optional[int] = None,
     ) -> Dict[str, Any]:
+        self._admit_expensive("image generation")
         item = self.activity.add(
             KIND_IMAGE, _truncate(prompt), source="image", status=STATUS_RUNNING,
             message="Generating image",
@@ -761,6 +773,7 @@ class DashboardRuntime:
     # Research
     # ------------------------------------------------------------------
     def run_research(self, query: str) -> Dict[str, Any]:
+        self._admit_expensive("live research")
         item = self.activity.add(
             KIND_RESEARCH, _truncate(query), source="research", status=STATUS_RUNNING,
             message="Researching",
@@ -864,6 +877,7 @@ class DashboardRuntime:
                     device=cfg.get("device", "cpu"),
                     compute_type=cfg.get("compute_type", "int8"),
                     language=cfg.get("language", "en"),
+                    cpu_threads=cfg.get("cpu_threads"),
                 )
                 return self._stt
             except Exception as exc:
@@ -886,6 +900,7 @@ class DashboardRuntime:
                     voice=cfg.get("voice", "af_heart"),
                     speed=float(cfg.get("speed", 1.0) or 1.0),
                     device=cfg.get("device", "auto"),
+                    lazy_fallback=self._governor().enabled,
                 )
                 return self._tts
             except Exception as exc:
@@ -1185,6 +1200,9 @@ class DashboardRuntime:
         except Exception as exc:
             response_text = f"I couldn't process that request: {exc}"
             logger.warning("[WAKE] command failed: %s", exc)
+        if self._governor().enabled and self._governor().mode in ("gaming", "entertainment"):
+            if self._handsfree is not None:
+                self._handsfree.end_session()
         if not response_text:
             return
         bus.publish_threadsafe(
