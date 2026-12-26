@@ -7,6 +7,7 @@ system command handling, and tool execution dispatch.
 from dataclasses import dataclass, field
 from typing import Optional
 import re
+import sqlite3
 import time
 import urllib.parse
 
@@ -1490,6 +1491,7 @@ class ConversationManager:
         resource_governor=None,
         ensure_reasoner_ready=None,
         model_idle=None,
+        background_queue=None,
     ):
         self.state_machine = StateMachine(ConversationState.IDLE)
         self.context = ConversationContext()
@@ -1503,6 +1505,7 @@ class ConversationManager:
         self.resource_governor = resource_governor
         self.ensure_reasoner_ready = ensure_reasoner_ready
         self.model_idle = model_idle
+        self.background_queue = background_queue
         # None means "use registry defaults" (all enabled) — backward compatible
         self.permissions = permissions
         self.on_progress = on_progress
@@ -1857,6 +1860,10 @@ class ConversationManager:
             return self.resource_governor.denial(operation)
         return None
 
+    def _inference_operation(self) -> str:
+        return ("hosted reasoning" if getattr(self.reasoner, "resource_operation", None) == "hosted reasoning"
+                else "model inference")
+
     def _reasoner_ready(self) -> bool:
         if not self.reasoner:
             return False
@@ -2209,13 +2216,13 @@ class ConversationManager:
         Reasoner CHAT mode for knowledge questions and casual conversation.
         Never routes simple deterministic commands through the model.
         """
-        denied = self._resource_denial("model inference")
+        denied = self._resource_denial(self._inference_operation())
         if denied:
             return self._respond(denied)
         if self._reasoner_ready():
             try:
                 retrieval_context = self._build_rag_context(resolved_text)
-                denied = self._resource_denial("model inference")
+                denied = self._resource_denial(self._inference_operation())
                 if denied:
                     return self._respond(denied)
                 if retrieval_context:
@@ -2573,6 +2580,15 @@ class ConversationManager:
                     self.session.end()  # return to the wake-word gate
                 return self._respond(resource_reply)
 
+        if self.background_queue is not None:
+            try:
+                queued_reply = self.background_queue.command(transcript)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+                logger.warning("[BACKGROUND] Queue unavailable: %s", type(exc).__name__)
+                queued_reply = "Background queue unavailable."
+            if queued_reply is not None:
+                return self._respond(queued_reply)
+
         # Deterministic request classification (no LLM).
         cls = log_class(transcript, classify(transcript))
 
@@ -2592,8 +2608,17 @@ class ConversationManager:
         if system is not None:
             return system
 
-        # Screen / vision question — truthful: we have no screen access.
+        # Screen questions are local read-only context, never web research.
         if cls == RequestClass.SCREEN_QUESTION:
+            if (not self.dry_run and self.allow_real_execution and
+                    (self.permissions is None or self.permissions.get("take_screenshot", False))):
+                from friday.system_control.foreground import get_foreground_window
+                window = get_foreground_window()
+                if window is not None:
+                    label = window.title or window.application
+                    return self._respond(
+                        f"Your active window is {label}. I can read its title, not the screen contents."
+                    )
             return self._respond("I don't currently have access to your screen.")
 
         # Casual chatter ("thanks", "okay", "you're great", "good night").
@@ -2781,7 +2806,7 @@ class ConversationManager:
             is_in_confirmation=(self.state == ConversationState.WAITING_FOR_CONFIRMATION),
         )
         if call_reasoner:
-            denied = self._resource_denial("model inference")
+            denied = self._resource_denial(self._inference_operation())
             if denied:
                 return self._respond(denied)
         if call_reasoner and self._reasoner_ready():
@@ -2809,7 +2834,7 @@ class ConversationManager:
                 resolved_text or transcript, st_context.history
             )
             self.context.last_resolved_query = resolved_text
-            denied = self._resource_denial("model inference")
+            denied = self._resource_denial(self._inference_operation())
             if denied:
                 return self._respond(denied)
             try:

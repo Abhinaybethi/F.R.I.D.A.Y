@@ -1,30 +1,40 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
-logs/*.log
-debug_audio/
-models/
-.env
 .pytest_cache/
-.DS_Store
+.coverage
+htmlcov/
+# Private configuration and runtime data
+.env
+.env.*
+!.env.example
 .data/
-pipeline_metrics.txt
-stress_metrics.txt
-# Runtime data
+models/
+debug_audio/
 data/chroma/
 data/dashboard/
-logs/*.log
-logs/*.log.*
-
-# Generated artifacts
+logs/*
+!logs/.gitkeep
 output/
-
+reports/
+.backup/
+.vite/
+# Generated test / benchmark output at repository root
+/all_tests.txt
+/core_tests.txt
+/test_output.txt
+/test_results.txt
+/test_run.txt
+/full_test_results.txt
+/pipeline_metrics.txt
+/stress_metrics.txt
 # Frontend
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo
-
-# Keep the directory
-!logs/.gitkeep
+# OS
+.DS_Store
+Thumbs.db

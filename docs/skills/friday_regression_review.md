@@ -40,7 +40,7 @@ category: regression-review
 - friday/skills/ - Skills layer (regression target)
 - friday/safety/ - Safety layer (regression target)
 - pytest.ini - Test configuration and markers
-- core_tests.txt, all_tests.txt - Test lists
+- tests/ - Regression tests; generated outputs stay in ignored logs/ or reports/
 
 ## Boundary Constraints
 - Do not modify test files without explicit user approval

@@ -1,0 +1,2 @@
+# Optional grammar-restricted offline wake detector (no model download at runtime).
+vosk>=0.3.45,<0.4

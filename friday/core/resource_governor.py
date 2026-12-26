@@ -55,6 +55,8 @@ class ResourceGovernor:
         self.mode = mode if isinstance(mode, str) and mode in _MODES else "developer"
         self.min_available_mb = _number(config.get("min_available_mb"), 3072, 512, 16384)
         self.max_cpu_percent = _number(config.get("max_cpu_percent"), 85, 25, 100)
+        self.light_available_mb = _number(config.get("light_available_mb"), 1536, 512, 16384)
+        self.light_max_cpu_percent = _number(config.get("light_max_cpu_percent"), 90, 25, 100)
         self.lazy_model_start = self.enabled and config.get("lazy_model_start", True) is True
         self.defer_rag_ingest = self.enabled and config.get("defer_rag_ingest", True) is True
         self.idle_unload_seconds = _number(config.get("idle_unload_seconds"), 90, 15, 3600)
@@ -82,16 +84,22 @@ class ResourceGovernor:
         """Return a truthful deferral message or None. Do not enqueue implicitly."""
         if not self.enabled:
             return None
-        if self.mode in _RESTRICTED:
+        # A hosted completion does not load a local LLM or embedding model.
+        # Explicit cloud chat remains available even in gaming mode; local
+        # fallback, image generation and multi-query research remain gated.
+        if self.mode in _RESTRICTED and operation != "hosted reasoning":
             return (f"I deferred {operation} in {self.mode} mode to protect your laptop. "
                     "Switch to developer or agent mode and try again.")
         snap = self.snapshot()
         if snap is None:
             return f"I deferred {operation} because resource availability is unknown. Please try again."
-        if snap.available_mb < self.min_available_mb:
+        light = operation in ("hosted reasoning", "live research")
+        minimum = self.light_available_mb if light else self.min_available_mb
+        maximum = self.light_max_cpu_percent if light else self.max_cpu_percent
+        if snap.available_mb < minimum:
             return (f"I deferred {operation}: only {snap.available_mb:.0f} MB RAM is available. "
-                    f"Free up memory (target {self.min_available_mb:.0f} MB) and try again.")
-        if snap.cpu_percent >= self.max_cpu_percent:
+                    f"Free up memory (target {minimum:.0f} MB) and try again.")
+        if snap.cpu_percent >= maximum:
             return (f"I deferred {operation}: CPU usage is {snap.cpu_percent:.0f}%. "
                     "Please try again when the CPU is less busy.")
         return None
@@ -106,8 +114,8 @@ class ResourceGovernor:
             snap = self.snapshot()
             if snap is None:
                 return f"Resource mode: {self.mode}. CPU and RAM availability are unknown."
-            return (f"Resource mode: {self.mode}. CPU usage {snap.cpu_percent:.0f} percent. "
-                    f"Available RAM {snap.available_mb:.0f} megabytes.")
+            return (f"{self.mode.capitalize()} mode. CPU {snap.cpu_percent:.0f} percent. "
+                    f"Free RAM {snap.available_mb / 1024:.1f} GB.")
         match = _MODE_COMMAND.fullmatch(text)
         # A lone ordinary word such as "agent" is not a mode command.
         if not match or (" " not in text):

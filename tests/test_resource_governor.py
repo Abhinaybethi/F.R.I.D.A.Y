@@ -56,7 +56,7 @@ def test_mode_commands_require_explicit_full_match_and_are_local():
     assert g.command("agent") is None
     assert g.command("switch to gaming mode")
     assert g.mode == "gaming"
-    assert "6500 megabytes" in g.command("resource status")
+    assert "6.3 GB" in g.command("resource status")
     assert g.command("set resource mode developer")
     assert g.mode == "developer"
 
@@ -281,3 +281,39 @@ def test_idle_lifecycle_used_for_direct_conversation_call():
     cm.handle_transcript("what time is it")
     idle.begin_turn.assert_called_once()
     idle.end_turn.assert_called_once()
+
+
+def test_low_ram_allows_network_reasoning_but_not_local_inference():
+    g = governor(mb=2240, cpu=62)
+    assert g.denial("hosted reasoning") is None
+    assert g.denial("live research") is None
+    assert "RAM" in g.denial("model inference")
+    assert "RAM" in g.denial("knowledge retrieval")
+    assert "RAM" in g.denial("local fallback")
+
+
+def test_hosted_chat_in_gaming_mode_skips_local_rag_and_starts_no_local_model():
+    reasoner = RecordingReasoner()
+    reasoner.resource_operation = "hosted reasoning"
+    ensure = Mock(return_value=True)
+    cm, _ = manager(governor("gaming", mb=2240, cpu=62),
+                    reasoner=reasoner, ensure_reasoner_ready=ensure)
+    assert cm.handle_transcript("explain how databases work")[0] == "Reasoned response."
+    ensure.assert_not_called()
+    assert reasoner.calls == 1
+
+
+def test_screen_question_uses_local_window_never_research(monkeypatch):
+    from friday.system_control.foreground import ForegroundWindow
+    reader = Mock(return_value=ForegroundWindow("Expense Tracker - Chrome", "chrome.exe"))
+    monkeypatch.setattr("friday.system_control.foreground.get_foreground_window", reader)
+    cm, reasoner = manager(governor(mb=1000), permissions={"take_screenshot": True})
+    cm.dry_run = False
+    cm.allow_real_execution = True
+    response, _ = cm.handle_transcript("what you see on my screen.")
+    assert "Expense Tracker" in response and "not the screen contents" in response
+    reader.assert_called_once()
+    assert reasoner.calls == 0
+    cm.permissions["take_screenshot"] = False
+    assert "don't currently have access" in cm.handle_transcript("what do you see on my screen")[0]
+    reader.assert_called_once()

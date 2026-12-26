@@ -52,11 +52,14 @@ and audio hardware for physical voice verification.
 This increment does not implement game detection, a virtual desktop, headless
 computer-use/browser automation, autonomous background task execution, GPU
 profiling, or preemption of an inference request that has already started.
-The existing always-listening speech pipeline can still use CPU, including in
-gaming mode; a dedicated wake-word model or push-to-talk mode is a future step.
+The original always-listening speech pipeline still runs if the optional local wake model is absent. See [Wake-word setup](WAKE_WORD.md) for the CPU prefilter and [background research](BACKGROUND_RESEARCH.md) for the bounded research worker.
 Measure actual game frame rates, RAM, CPU, VRAM and latency on the target laptop
 before claiming a performance improvement.
 
 ## Integration checkpoint validation
 
 Compared 50 existing test files on the 6dbe857 checkpoint with the integrated runtime, plus the new resource suite. The Linux test harness blocked IPv4/IPv6 network sockets at the kernel and substituted unavailable physical audio hardware (no telemetry, live requests, microphone, GPU or Windows desktop actions). Baseline: 816 passed, 15 failed, 5 skipped. Integrated: 844 passed, 15 failed, 5 skipped. Identical failing test IDs; 28 additional passing cases. Changed Python files compile. Existing skill files containing Markdown front matter despite their .py extension are outside this change.
+
+## Pro runtime increment
+
+Hosted reasoning and live research have a separate 1536 MB / 90% CPU admission budget; local inference, local fallback, RAG and image generation retain the 3072 MB / 85% CPU floor. Gaming and entertainment modes allow explicit hosted chat but defer research and local inference. The resource values are admission thresholds, not system quotas or measured guarantees.
