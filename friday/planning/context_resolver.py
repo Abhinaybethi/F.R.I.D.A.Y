@@ -39,7 +39,7 @@ _ORDINAL_MAP = {
 }
 
 _RESULT_REF_PAT = re.compile(
-    r"^(?:play|open|go to|visit|read|use|select|summarize|no,?\s+the|no,?\s+|find|show)?\s*(?:the\s+)?(first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|1|2|3|4|5|another|next|result\s+\d+)(?:\s+(?:result|one|video))?$",
+    r"^(?:play|open|go to|visit|read|use|select|summarize|no,?\s+the|no,?\s+|find|show)?\s*(?:the\s+)?(first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|1|2|3|4|5|another|next|result\s+\d+)(?:\s+(?:result|one|video|song))?$",
     re.IGNORECASE
 )
 
