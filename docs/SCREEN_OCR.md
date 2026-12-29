@@ -1,7 +1,7 @@
 # Screen-grounded video selection (Windows)
 
 FRIDAY can resolve an explicit ordinal video command against visible YouTube
-search results rather than a remembered search. The supported commands are
+search results or the visible YouTube home feed rather than a remembered search. The supported commands are
 `play the first video` through `play the fifth video`, or the same with
 "song", numeric ordinals (e.g. 2nd), and optional "on my screen".
 
@@ -33,14 +33,33 @@ search results rather than a remembered search. The supported commands are
 ## Try it
 
 Run FRIDAY in voice mode, open YouTube in Chrome, Brave, Edge or Firefox, search
-for a topic, and leave the results list visibly focused (not the FRIDAY terminal).
-Say "Hey Friday, play the second song" or "play the second video on my screen"
-during an active voice session. Count fully visible ordinary video titles from
-top to bottom, not thumbnail/title duplicate links. An address-bar/dialog overlay,
-sponsored shelf, Shorts shelf, grid layout, clipping or an unclear title can make
-the order unsafe; scroll to a clear list and repeat.
+for a topic (recommended) or remain on a clear home-feed row, and leave the browser
+focused (not the FRIDAY terminal). Say "Hey Friday, play the second song",
+"play the second video on my screen", or "open YouTube and play the second song
+which you have seen on screen". The last phrase deliberately does not open a
+new tab or perform a literal search, because either would destroy the target.
+Count fully visible ordinary video titles top-to-bottom on a search list, and
+left-to-right then top-to-bottom on aligned home-feed rows. It does not classify
+whether a video is actually a song. Duplicated thumbnail/title links count once.
+An address-bar/dialog overlay, sponsored shelf, Shorts shelf, ambiguous row,
+clipping or unclear title can prevent safe selection; scroll to a clear view.
 
-FRIDAY verifies the foreground browser and search-results address, reads the
+Ask "what do you see on my screen" to read a verified prefix of visible YouTube
+titles without playing anything. Outside a supported browser, only the active
+window title is returned.
+
+## Diagnose installation
+
+```powershell
+python -m friday.system_control.screen_ocr --check
+```
+
+This only checks dependencies; look for `windows`, `english_data`, `pillow` and
+`pywinauto` all true and a real Tesseract path. If setup is good but the
+voice command still fails, share the `[SCREEN_OCR]` selection status and the
+spoken error. Do not run real actions against unrelated desktop windows.
+
+FRIDAY verifies the foreground browser and supported YouTube address, reads the
 visible document pixels through Pillow, then sends an in-memory PNG to Tesseract
 with one OCR CPU thread. It compares recognized title text against Windows UI
 Automation hyperlink bounds and validated YouTube watch URLs. It checks the
@@ -54,9 +73,10 @@ It refuses a request below 512 MB available RAM or at 95%+ sampled CPU.
 ## Limitations
 
 - This release is deliberately scoped to foreground YouTube ordinary search
-  results (first–fifth fully visible titles); other pages/apps, grids and general
-  desktop OCR actions are unsupported. The browser must expose the address,
-  link URLs and an accessible Invoke pattern. Actual exposure varies by browser,
+  results and aligned home-feed rows (first–fifth fully visible titles); other
+  pages/apps, ambiguous grids and general desktop OCR actions are unsupported.
+  The browser must expose the address, link URLs and an accessible Invoke or
+  legacy default-action pattern. Actual exposure varies by browser,
   version, accessibility mode and display settings.
 - OCR uses English data; stylized, non-English or partly obscured titles may be
   rejected. FRIDAY will not silently fall back to old search results for an

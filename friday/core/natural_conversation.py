@@ -50,6 +50,11 @@ GOODBYE = "GOODBYE"
 NEGATIVE_FEEDBACK = "NEGATIVE_FEEDBACK"
 READY = "READY"
 USER_STATEMENT = "USER_STATEMENT"
+ACTIVITY = "ACTIVITY"
+USER_WELLBEING = "USER_WELLBEING"
+USER_STRUGGLE = "USER_STRUGGLE"
+SOCIAL_CHAT = "SOCIAL_CHAT"
+LISTENING = "LISTENING"
 
 # Small, hand-written pools. No LLM, no generation, deterministic rotation.
 RESPONSES: Dict[str, List[str]] = {
@@ -65,9 +70,27 @@ RESPONSES: Dict[str, List[str]] = {
     WELLBEING: [
         "I'm doing great. How about you?",
         "I'm doing well. What can I help you with?",
-        "All systems are running smoothly.",
+        "I'm here and ready to chat.",
         "I'm good and ready to help.",
     ],
+    ACTIVITY: [
+        "I'm here listening to you. What are you up to?",
+        "I'm ready to chat or help you with whatever you're working on.",
+        "Just here keeping you company. What's on your mind?",
+    ],
+    USER_WELLBEING: [
+        "Good to hear. What's on your mind today?",
+        "I'm glad to hear that. How's your day going?",
+    ],
+    USER_STRUGGLE: [
+        "I'm sorry to hear that. Want to talk about what's going on?",
+        "That sounds like a lot. I'm here if you'd like to talk.",
+    ],
+    SOCIAL_CHAT: [
+        "Of course. What's on your mind?",
+        "Sure, we can just chat. How's your day going?",
+    ],
+    LISTENING: ["Yes, I'm here. Go ahead.", "I'm listening."],
     THANKS: [
         # "You're welcome!" first: existing deterministic-ack contract.
         "You're welcome!",
@@ -136,6 +159,27 @@ _INTENT_PATTERNS: List[Tuple[str, re.Pattern]] = [
         r"you\s+(?:doing\s+)?(?:okay|ok|alright|good|well|fine)|"
         r"everything\s+(?:okay|ok|alright|fine|good))$"
     )),
+    (ACTIVITY, re.compile(
+        r"^(?:what (?:are you (?:doing|up to)|is going on with you|have you been doing)"
+        r"|how (?:has|is) your day(?: been| going)?|what is up(?: with you)?)"
+        r"(?: (?:right now|now|today))?$"
+    )),
+    (LISTENING, re.compile(r"^(?:are you listening(?: to me)?|can you hear me|are you there|you there|hello are you there)$")),
+    (USER_WELLBEING, re.compile(
+        r"^(?:(?:i am|i have been|i feel|im) (?:doing )?(?:pretty |very |really )?"
+        r"(?:good|great|fine|okay|ok|well|happy|better)(?: today| now)?|"
+        r"my day (?:is|was|has been) (?:good|great|fine|okay|nice))$"
+    )),
+    (USER_STRUGGLE, re.compile(
+        r"^(?:(?:i am|i feel|i have been) (?:a little |pretty |really |very |so )?"
+        r"(?:tired|stressed|sad|lonely|bored|exhausted|overwhelmed|not doing well|not okay)"
+        r"(?: today| right now| now)?|i had a (?:bad|rough|long|tough) day)$"
+    )),
+    (SOCIAL_CHAT, re.compile(
+        r"^(?:(?:let us|lets|can we|could we|i want to|i would like to|just want to)"
+        r" (?:just )?(?:chat|talk|have a conversation)(?: for a bit| with you)?"
+        r"|talk to me|keep me company|tell me something about yourself)$"
+    )),
     (THANKS, re.compile(
         r"^(?:thanks?(?:\s+(?:a\s+lot|lots|very\s+much|much|tons|so\s+much))?|"
         r"thank\s+you(?:\s+(?:a\s+lot|lots|very\s+much|so\s+much|much|tons))?|"
@@ -151,7 +195,7 @@ _INTENT_PATTERNS: List[Tuple[str, re.Pattern]] = [
     (ACKNOWLEDGEMENT, re.compile(
         r"^(?:ok|okay|okey|alright|all\s+right|right|sure|got\s+it|gotcha|"
         r"understood|roger|noted|sounds\s+good|will\s+do|perfectly\s+fine|"
-        r"mm|hm|yeah|yes\s+okay)(?:\s+friday)?$"
+        r"mm|hm|yeah(?:\s+sure)?|yep|yes\s+okay)(?:\s+friday)?$"
     )),
     (POSITIVE_FEEDBACK, re.compile(
         r"^(?:nice|great|awesome|amazing|perfect|excellent|cool|fantastic|"
@@ -252,7 +296,13 @@ _CONTRACTIONS: List[Tuple[re.Pattern, str]] = [
 # Segments are split on the separator kept by normalize() and on connectives.
 _SEGMENT_SPLIT = re.compile(r"\s*\|\s*|\s+(?:and|then|also|but|plus)\s+")
 # The utterance as a whole must stay short: long rambling is real work.
-_MAX_TOTAL_TOKENS = 10
+_MAX_TOTAL_TOKENS = 18
+# Strip politeness only for anchored social matching, never for commands.
+_SOCIAL_INTRO = re.compile(
+    r"^(?:(?:yeah|yes|okay|ok|sure|well)\s+)*(?:(?:can|could|would) you (?:tell me |say )?|"
+    r"tell me |i was wondering )"
+)
+_SOCIAL_SUFFIX = re.compile(r" (?:please|friday)$")
 
 
 def _config_bool(value, default: bool = True) -> bool:
@@ -413,7 +463,10 @@ class NaturalConversationRouter:
     @staticmethod
     def _match_intent(segment: str) -> str:
         for intent, pattern in _INTENT_PATTERNS:
-            if not pattern.match(segment):
+            candidate = segment
+            if intent in (WELLBEING, ACTIVITY, LISTENING, SOCIAL_CHAT):
+                candidate = _SOCIAL_SUFFIX.sub("", _SOCIAL_INTRO.sub("", segment))
+            if not pattern.match(candidate):
                 continue
             if intent == USER_STATEMENT and _STATEMENT_BLOCKED.search(segment):
                 return ""
@@ -482,7 +535,11 @@ class NaturalConversationRouter:
         # Every segment is conversational: the utterance is pure chatter.
         # The freshest segment wins ("thanks, bye" -> GOODBYE).
         intent = intents[-1]
-        response = self._select(intent)
+        # Respond to both parts without repeating canned greetings.
+        if WELLBEING in intents and ACTIVITY in intents:
+            response = "I'm doing well. I'm here listening and ready to chat. How about you?"
+        else:
+            response = self._select(intent)
         latency_ms = (time.perf_counter() - started) * 1000.0
         self.metrics.record_handled(intent, latency_ms)
         logger.info(

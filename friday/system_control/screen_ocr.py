@@ -23,9 +23,22 @@ from friday.intent.normalizer import normalize
 
 _ORDINALS = dict(zip(("first", "second", "third", "fourth", "fifth"), range(1, 6)))
 _ORDINALS.update({"1st": 1, "2nd": 2, "3rd": 3, "4th": 4, "5th": 5})
-_COMMAND = re.compile(
-    r"play (?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)"
-    r" (?:song|video)(?: (?:on (?:my |the )?screen|on youtube|from (?:the )?screen))?"
+# A compound "open YouTube and play the second ... on screen" means the
+# currently visible list, not a new tab/homepage and a literal web search.
+_ORDINAL_WORD = r"(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)"
+_OPEN_YOUTUBE = r"(?:(?:open|go to|switch to) youtube (?:and|then) )?"
+_SCREEN_SUFFIX = (r"(?:on (?:my |the )?screen|on youtube|from (?:my |the )?screen|"
+                  r"(?:which|that) (?:you (?:have )?(?:seen|see|can see)|is(?: visible| shown)?)"
+                  r"(?: on (?:my |the )?screen)?|visible (?:on (?:my |the )?screen)?)")
+_COMMAND = re.compile(_OPEN_YOUTUBE + r"(?:play|select|open) (?:the )?" + _ORDINAL_WORD
+                      + r" (?:song|video)(?: " + _SCREEN_SUFFIX + r")?")
+_SCREEN_REFERENCE = re.compile(
+    r"\b(?:play|select|open) (?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|"
+    r"eighth|ninth|tenth|\d+(?:st|nd|rd|th)?|next|last) (?:song|video)\b"
+)
+_SCREEN_QUESTION = re.compile(
+    r"^(?:what (?:(?:can|do|did) )?you (?:see|read)|what (?:is|s)(?: visible| shown)?|"
+    r"i (?:dont|do not) know what you (?:seen|see|saw|have seen)) (?:on|from) (?:my |the )?screen$"
 )
 _BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"}
 _HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com"}
@@ -40,19 +53,27 @@ def ordinal_video_request(text: str) -> int | None:
 
 
 def explicit_screen_request(text: str) -> bool:
-    return ordinal_video_request(text) is not None and "screen" in normalize(text).split()
+    normalized = normalize(text)
+    return bool(_SCREEN_REFERENCE.search(normalized) and
+                re.search(r"\b(?:screen|visible|shown)\b", normalized))
+
+
+def is_screen_question(text: str) -> bool:
+    return bool(_SCREEN_QUESTION.fullmatch(normalize(text)))
 
 
 def _url(value: str):
     value = value.strip()
-    if value.startswith(("www.youtube.com/", "youtube.com/", "m.youtube.com/")):
+    if value.lower() in _HOSTS:
+        value = "https://" + value + "/"
+    elif value.startswith(("www.youtube.com/", "youtube.com/", "m.youtube.com/")):
         value = "https://" + value
     try:
         parsed = urlsplit(value)
         if (parsed.scheme != "https" or parsed.netloc.lower() not in _HOSTS
                 or parsed.username or parsed.password):
             return None
-        return parsed
+        return parsed._replace(path=parsed.path or "/")
     except ValueError:
         return None
 
@@ -60,6 +81,11 @@ def _url(value: str):
 def is_results_page(value: str) -> bool:
     parsed = _url(value)
     return bool(parsed and parsed.path == "/results" and parse_qs(parsed.query).get("search_query"))
+
+
+def is_home_page(value: str) -> bool:
+    parsed = _url(value)
+    return bool(parsed and parsed.path == "/")
 
 
 def watch_url(value: str) -> str:
@@ -157,7 +183,7 @@ def _title_score(link: VideoLink, words: list[Word]) -> float:
 
 
 def choose_video(links: list[VideoLink], words: list[Word], viewport: Rect,
-                 ordinal: int) -> VideoLink | None:
+                 ordinal: int, *, layout: str = "list") -> VideoLink | None:
     """Only select a uniquely ordered, OCR-confirmed title in a visible list.
 
     Deduplicate thumbnail/title hyperlinks by video ID. Never silently skip an
@@ -180,30 +206,53 @@ def choose_video(links: list[VideoLink], words: list[Word], viewport: Rect,
         else:
             rows.append((min(group, key=lambda link: link.rect.top), False))
     rows.sort(key=lambda row: (row[0].rect.top, row[0].rect.left))
-    if len(rows) < ordinal:
+    if len(rows) < ordinal or layout not in ("list", "grid"):
         return None
+    if layout == "grid":
+        # A home feed is read left-to-right within each visibly aligned row,
+        # then top-to-bottom. Reject overlapping titles or staggered ambiguities.
+        bands = []
+        for row in rows:
+            y = row[0].rect.top
+            if not bands or y - bands[-1][0][0].rect.top > 28:
+                bands.append([row])
+            else:
+                bands[-1].append(row)
+        ordered = []
+        for band in bands:
+            band.sort(key=lambda row: row[0].rect.left)
+            for a, b in zip(band, band[1:]):
+                if b[0].rect.left < a[0].rect.right - 5:
+                    return None
+            ordered.extend(band)
+        for above, below in zip(bands, bands[1:]):
+            if min(r[0].rect.top for r in below) < max(r[0].rect.bottom for r in above) - 4:
+                return None
+        rows = ordered
+    else:
+        # Search lists cannot have interleaved titles; don't impose grid order.
+        for i, (link, _) in enumerate(rows):
+            if i + 1 < len(rows) and i < ordinal:
+                following = rows[i + 1][0]
+                if following.rect.top < link.rect.bottom - 4:
+                    return None
     prefix = rows[:ordinal]
     candidate = prefix[-1][0]
     if not all(confirmed for _, confirmed in prefix):
         return None
-    # Desktop list layout only; overlapping rows/grid ordering is ambiguous.
-    for i, (link, _) in enumerate(rows):
-        if i + 1 < len(rows) and i < ordinal:
-            following = rows[i + 1][0]
-            if following.rect.top < link.rect.bottom - 4:
-                return None
     # A sponsored/special shelf in the result column before the target means
     # displayed positions and organic video positions may differ. Do not guess.
     column_left = min(row.rect.left for row, _ in prefix) - 20
+    prefix_bottom = max(row.rect.bottom for row, _ in prefix)
     # Missing hrefs in the result column may conceal an earlier video. A known
     # channel/navigation link is fine, but an OCR-matched unknown title is not.
     for link in links:
         if (not link.url and column_left <= link.rect.left
-                and viewport.top <= link.rect.top <= candidate.rect.bottom
+                and viewport.top <= link.rect.top <= prefix_bottom
                 and _title_score(link, words) >= 0.75):
             return None
     for word in words:
-        if (column_left <= word.rect.left and viewport.top <= word.rect.top <= candidate.rect.bottom
+        if (column_left <= word.rect.left and viewport.top <= word.rect.top <= prefix_bottom
                 and _tokens(word.text) & {"sponsored", "advertisement", "shorts"}):
             return None
     return candidate
@@ -279,7 +328,7 @@ def _page(desktop, hwnd):
     """Read a verified browser address and the active document only."""
     window = desktop.window(handle=hwnd).wrapper_object()
     address = _address(window, require_unfocused=True)
-    if not is_results_page(address):
+    if not (is_results_page(address) or is_home_page(address)):
         return None
     docs = [doc for doc in window.descendants(control_type="Document")
             if doc.is_visible() and not _inside_document(doc) and _rect(doc).valid
@@ -357,18 +406,38 @@ def select_in_worker(ordinal: int, *, desktop, active_window, read_screen) -> Se
         return Selection("unavailable", "Open YouTube search results in your foreground browser first.")
     page = _page(desktop, hwnd)
     if not page:
-        return Selection("unavailable", "I couldn't verify a visible YouTube search-results page.")
+        return Selection("unavailable", "Keep YouTube's home feed or search results visible in the foreground, then try again.")
     address, doc, viewport = page
     links = _links(doc, viewport)
     if not any(link.url for link, _ in links):
-        return Selection("unavailable", "Your browser didn't expose verifiable video links. I won't guess.")
+        return Selection("unavailable", "I can see the browser, but it didn't expose the video links. Try Chrome or Edge with accessibility enabled. I won't guess.")
     if active_window() != hwnd:
         return Selection("changed", "Your active window changed. Please try again.")
     words = read_screen(viewport)
     original = [link for link, _ in links]
-    target = choose_video(original, words, viewport, ordinal)
+    layout = "grid" if is_home_page(address) else "list"
+    if ordinal == 0:
+        # A read-only request can report only a contiguous, verified prefix.
+        seen = []
+        for index in range(1, 6):
+            item = choose_video(original, words, viewport, index, layout=layout)
+            if item is None:
+                break
+            seen.append(item.title)
+        if active_window() != hwnd:
+            return Selection("changed", "Your active window changed. Please try again.")
+        current = _page(desktop, hwnd)
+        if (not current or current[0] != address or current[2] != viewport
+                or set(link for link, _ in _links(current[1], viewport)) != set(original)
+                or active_window() != hwnd):
+            return Selection("changed", "The visible page changed while I was reading it. Please try again.")
+        if not seen:
+            return Selection("ambiguous", "I couldn't confidently read a visible video title. I won't guess.")
+        return Selection("observed", "I can verify these visible video titles: " +
+                         "; ".join(f"{i}. {title}" for i, title in enumerate(seen, 1)) + ".")
+    target = choose_video(original, words, viewport, ordinal, layout=layout)
     if not target:
-        return Selection("ambiguous", f"I couldn't reliably identify visible video number {ordinal}. Scroll to a clear list and try again.")
+        return Selection("ambiguous", f"I couldn't reliably identify visible video number {ordinal}. Scroll to a clear list or row and try again.")
     if active_window() != hwnd:
         return Selection("changed", "Your active window changed. Please try again.")
     current = _page(desktop, hwnd)
@@ -385,13 +454,18 @@ def select_in_worker(ordinal: int, *, desktop, active_window, read_screen) -> Se
     try:
         # Accessibility invocation avoids moving the user's mouse. Never fall
         # back to an unverified coordinate click or a fresh web search.
-        invoke = matching[0].iface_invoke
+        activate = matching[0].iface_invoke.Invoke
     except Exception:
-        return Selection("unavailable", "Your browser doesn't expose a safe way to activate that video.")
+        # Some Chromium accessibility providers expose the standard legacy
+        # link action rather than UIA Invoke. It is still the exact verified link.
+        try:
+            activate = matching[0].iface_legacy_iaccessible.DoDefaultAction
+        except Exception:
+            return Selection("unavailable", "Your browser doesn't expose a safe way to activate that video.")
     if active_window() != hwnd:
         return Selection("changed", "Your active window changed. Please try again.")
     try:
-        invoke.Invoke()
+        activate()
     except Exception:
         return Selection("uncertain", "I couldn't confirm the video opened. Check your browser before retrying.")
     # Invoke success alone does not prove navigation, let alone audio playback.
@@ -412,7 +486,7 @@ def select_in_worker(ordinal: int, *, desktop, active_window, read_screen) -> Se
 def _worker(ordinal: int) -> Selection:
     if sys.platform != "win32":
         return Selection("unavailable", "Screen video selection is supported on Windows only.")
-    if not 1 <= ordinal <= 5:
+    if not 0 <= ordinal <= 5:
         return Selection("unavailable", "Choose a video from first to fifth.")
     try:
         import psutil
@@ -436,6 +510,17 @@ def _worker(ordinal: int) -> Selection:
 
 def select_visible_video(ordinal: int) -> Selection:
     """A bounded one-shot worker, with no resident OCR or GPU allocation."""
+    if not 1 <= ordinal <= 5:
+        return Selection("unavailable", "Choose a video from first to fifth.")
+    return _run_worker(ordinal)
+
+
+def describe_visible_videos() -> Selection:
+    """Read titles only, never activate a link."""
+    return _run_worker(0)
+
+
+def _run_worker(ordinal: int) -> Selection:
     if sys.platform != "win32":
         return Selection("unavailable", "Screen video selection is supported on Windows only.")
     try:
@@ -451,10 +536,32 @@ def select_visible_video(ordinal: int) -> Selection:
         return Selection("uncertain", "Screen selection did not finish. Check your browser before retrying.")
 
 
+def diagnostics() -> dict:
+    """Dependency diagnostics only: no screen reads or browser actions."""
+    import importlib.util
+    executable = _tesseract_path()
+    english = False
+    if executable:
+        try:
+            check = subprocess.run([executable, "--list-langs"], capture_output=True,
+                                   text=True, timeout=5, check=True,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            english = "eng" in check.stdout.splitlines()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {"windows": sys.platform == "win32",
+            "tesseract": executable or "not found", "english_data": english,
+            "pillow": importlib.util.find_spec("PIL") is not None,
+            "pywinauto": importlib.util.find_spec("pywinauto") is not None}
+
+
 if __name__ == "__main__":
     from dataclasses import asdict
+    if "--check" in sys.argv:
+        print(json.dumps(diagnostics(), indent=2))
+        raise SystemExit(0)
     try:
         choice = int(sys.argv[1])
     except (IndexError, ValueError):
-        choice = 0
+        choice = -1
     print(json.dumps(asdict(_worker(choice)), ensure_ascii=True))

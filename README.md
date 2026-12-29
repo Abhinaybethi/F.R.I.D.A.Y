@@ -76,6 +76,7 @@ Run Windows audio, desktop and GPU tests on the target machine; mocked regressio
 - [Documentation index](docs/README.md)
 - [Lightweight runtime](docs/LIGHTWEIGHT_RUNTIME.md)
 - [Screen OCR and visible video selection](docs/SCREEN_OCR.md)
+- [Local desktop conversation and resource troubleshooting](docs/DESKTOP_CONVERSATION.md)
 - [Offline wake-word setup](docs/WAKE_WORD.md)
 - [Background research](docs/BACKGROUND_RESEARCH.md)
 - [Security model](docs/SECURITY.md)
@@ -85,6 +86,6 @@ Run Windows audio, desktop and GPU tests on the target machine; mocked regressio
 
 ### Privacy and current limits
 
-Audio stays local. Hosted NVIDIA reasoning and live research can send the requested query or context to external services when enabled; disable those providers for fully offline operation. Screen context reads only the current window's title/application, never pixels or a browser session. Tool permissions and confirmations remain in force. The background worker currently runs only explicit research jobs, not arbitrary coding or desktop actions. No automatic game detection or general vision agent is certified by this release. Do not run real-action tests against valuable files or accounts.
+Audio stays local. Hosted NVIDIA reasoning and live research can send the requested query or context to external services when enabled; disable those providers for fully offline operation. Ordinary screen context reads the current window title/application; explicit YouTube OCR requests may capture visible browser pixels locally and verify accessible links on demand. Tool permissions and confirmations remain in force. The background worker currently runs only explicit research jobs, not arbitrary coding or desktop actions. No automatic game detection or general vision agent is certified by this release. Do not run real-action tests against valuable files or accounts.
 
 Maintained by [Abhinay Bethi](https://github.com/Abhinaybethi).

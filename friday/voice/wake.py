@@ -94,12 +94,10 @@ class WakeMatcher:
     def strip_prefix(self, text: str) -> str:
         """Remove a leading wake phrase, preserving anything after it."""
         norm = _normalize(text)
-        lowered = norm.lower()
-        for prefix in (f"hey {self.wake_word}", self.wake_word):
-            if lowered == prefix:
-                return ""
-            if lowered.startswith(prefix):
-                return norm[len(prefix):].lstrip(" ,.").strip(" ,.")
+        anchored = LEAD_FILLER.sub("", norm)
+        match = self._pattern.match(anchored)
+        if match:
+            return anchored[match.end():].strip(" \t,.;:!?-")
         return norm
 
     def is_stop_phrase(self, text: str) -> bool:

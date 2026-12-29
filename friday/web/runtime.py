@@ -223,7 +223,8 @@ class DashboardRuntime:
                 from friday.memory import MemoryService
 
                 self._memory_service = MemoryService.from_config(
-                    self.config.get("memory", {}) or {}, source="chat"
+                    self.config.get("memory", {}) or {}, source="chat",
+                    vector_admission=lambda: self._resource_governor.denial("memory indexing") is None,
                 )
             return self._memory_service
 

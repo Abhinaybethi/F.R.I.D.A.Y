@@ -1912,7 +1912,7 @@ class ConversationManager:
         """
         if not self.natural_conversation_enabled or self.natural_conversation_router is None:
             return None
-        if cls in _NATURAL_CONVERSATION_SKIP_CLASSES:
+        if cls in _NATURAL_CONVERSATION_SKIP_CLASSES and cls != RequestClass.COMMAND:
             return None
         try:
             result = self.natural_conversation_router.route(transcript)
@@ -2594,14 +2594,21 @@ class ConversationManager:
         # search memory. Simulated legacy numbered-video tests keep their cached
         # resolver; an explicit screen request never captures in dry-run mode.
         ordinal = screen_ocr.ordinal_video_request(transcript)
-        if ordinal is not None and (not self.dry_run or screen_ocr.explicit_screen_request(transcript)):
+        screen_reference = screen_ocr.explicit_screen_request(transcript)
+        # Never let an unsupported screen-reference phrase turn into a
+        # literal YouTube query or a compound plan that destroys the visible list.
+        if ordinal is None and screen_reference:
+            return self._respond("I need a clear screen selection. Keep the YouTube results visible and say which numbered video to play.")
+        if ordinal is not None and (not self.dry_run or screen_reference):
             if self.dry_run or not self.allow_real_execution:
                 return self._respond("Screen selection is disabled in simulated or read-only mode.")
             if not self.permissions or not all(
                 self.permissions.get(key) is True for key in ("take_screenshot", "play_video")
             ):
                 return self._respond("Screen video selection requires screenshot and video playback permissions.")
+            logger.info("[SCREEN_OCR] selecting visible video number %s", ordinal)
             result = screen_ocr.select_visible_video(ordinal)
+            logger.info("[SCREEN_OCR] selection status=%s", result.status)
             if result.status == "opened" and result.title and screen_ocr.watch_url(result.url):
                 intent = Intent(action=Action.PLAY_VIDEO, target=result.title,
                                 intent_confidence=1.0, raw_text=transcript)
@@ -2637,13 +2644,34 @@ class ConversationManager:
         if system is not None:
             return system
 
+        # Bare three-word idioms ("live it up") are often song titles, or
+        # incidental speech from a playing video. Never bind their pronoun to
+        # the previous assistant question and manufacture a different query.
+        if (cls == RequestClass.UNKNOWN
+                and re.fullmatch(r"[a-z]+ (?:it|that) [a-z]+", normalize(transcript))
+                and route(transcript).action == Action.UNKNOWN):
+            return self._respond(f'I heard "{transcript.strip().rstrip(".!?")}". Did you want me to do something with that, or were you just chatting?')
+
         # Screen questions are local read-only context, never web research.
-        if cls == RequestClass.SCREEN_QUESTION:
+        if cls == RequestClass.SCREEN_QUESTION or screen_ocr.is_screen_question(transcript):
             if (not self.dry_run and self.allow_real_execution and
                     (self.permissions is None or self.permissions.get("take_screenshot", False))):
                 from friday.system_control.foreground import get_foreground_window
                 window = get_foreground_window()
                 if window is not None:
+                    # Only explicit OCR questions and supported browsers need
+                    # the worker. Reading a screen never requires play permission.
+                    if (screen_ocr.is_screen_question(transcript) and self.permissions
+                            and self.permissions.get("take_screenshot") is True
+                            and window.application.lower() in {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"}):
+                        result = screen_ocr.describe_visible_videos()
+                        logger.info("[SCREEN_OCR] read-only status=%s", result.status)
+                        if result.status == "observed":
+                            return self._respond(result.message)
+                        label = window.title or window.application
+                        return self._respond(
+                            f"Your active window is {label}. I can read its title, not the screen contents. {result.message}"
+                        )
                     label = window.title or window.application
                     return self._respond(
                         f"Your active window is {label}. I can read its title, not the screen contents."

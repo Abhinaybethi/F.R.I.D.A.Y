@@ -521,7 +521,8 @@ class Friday:
             from friday.memory import MemoryService
 
             service = MemoryService.from_config(
-                self.config.get("memory", {}) or {}, source=source
+                self.config.get("memory", {}) or {}, source=source,
+                vector_admission=lambda: self.resource_governor.denial("memory indexing") is None,
             )
             self.memory_service = service
             return service
@@ -729,15 +730,13 @@ class Friday:
         Returns the normalized command string, or "" when nothing legible
         was heard within the command window (caller returns to wake listening).
         """
-        wake_cfg = (self.config.get("wake_word") or "").strip().lower()
-        bare_forms = (wake_cfg, f"hey {wake_cfg}")
-
-        norm = normalize(wake_text)
-
-        # One-shot: wake phrase + command spoken together.
-        if norm and norm not in bare_forms:
-            self.logger.info("[WAKE] Wake word detected — extracted command: %r", norm)
-            return norm
+        # Detection and stripping must share the alias matcher. Whisper can
+        # recognize the wake name as "Freddy"; that is not a user question.
+        # Preserve clause punctuation so the local social router sees it.
+        command = self._strip_wake_prefix(wake_text)
+        if command and self._is_legible(command):
+            self.logger.info("[WAKE] Wake word detected — extracted command: %r", command)
+            return command
 
         # Bare wake word ("friday") — acknowledge and open a short command
         # window so the user can say the command right after (two-stage).
@@ -751,8 +750,8 @@ class Friday:
             if not self._is_legible(transcript):
                 listened += 1
                 continue
-            candidate = normalize(transcript)
-            if not candidate or candidate in bare_forms:
+            candidate = self._strip_wake_prefix(transcript)
+            if not self._is_legible(candidate):
                 listened += 1
                 continue
             self.logger.info("[WAKE] Command captured: %r", candidate)

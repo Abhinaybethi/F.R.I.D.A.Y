@@ -17,7 +17,7 @@ import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from friday.memory import retrieval, summaries, tasks
 from friday.memory.config import MemoryConfig
@@ -159,6 +159,7 @@ class MemoryService:
         vectors: Optional[MemoryVectorIndex] = None,
         source: str = "text",
         vector_worker: bool = True,
+        vector_admission: Optional[Callable[[], bool]] = None,
     ):
         self.config = config or MemoryConfig()
         self.enabled = bool(self.config.enabled)
@@ -181,6 +182,7 @@ class MemoryService:
         self._session_id: Optional[str] = None
         self._session_lock = threading.RLock()
         self._vector_lock = threading.Lock()
+        self._vector_admission = vector_admission
         self._vector_futures: List[Future] = []
         self._vector_executor = (
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="friday-memory")
@@ -568,8 +570,18 @@ class MemoryService:
     # ------------------------------------------------------------------
     # Vector indexing
     # ------------------------------------------------------------------
+    def _vector_allowed(self) -> bool:
+        if self._vector_admission is None:
+            return True
+        try:
+            return self._vector_admission() is True
+        except Exception:
+            return False
+
     def _schedule_vector(self, record: TurnRecord, topic: str) -> None:
-        if self.vectors is None:
+        if self.vectors is None or not self._vector_allowed():
+            # Raw messages remain in SQLite; don't load Chroma/ONNX while
+            # another application needs the computer.
             return
         payload = {
             "id": record.id,
@@ -597,6 +609,8 @@ class MemoryService:
             logger.debug("[MEMORY] vector scheduling failed: %s", exc)
 
     def _index_vector(self, payload: Dict[str, Any]) -> None:
+        if not self._vector_allowed():
+            return
         try:
             self.vectors.add([payload])
         except Exception as exc:  # pragma: no cover - defensive
