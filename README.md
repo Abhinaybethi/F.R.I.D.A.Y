@@ -75,6 +75,7 @@ Run Windows audio, desktop and GPU tests on the target machine; mocked regressio
 
 - [Documentation index](docs/README.md)
 - [Lightweight runtime](docs/LIGHTWEIGHT_RUNTIME.md)
+- [Screen OCR and visible video selection](docs/SCREEN_OCR.md)
 - [Offline wake-word setup](docs/WAKE_WORD.md)
 - [Background research](docs/BACKGROUND_RESEARCH.md)
 - [Security model](docs/SECURITY.md)

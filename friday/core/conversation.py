@@ -23,6 +23,7 @@ from friday.core.transcript_quality import CLARIFICATION, assess_transcript
 from friday.safety.validator import validate, Policy
 from friday.safety.confirmation import parse_confirmation_response, format_confirmation_prompt
 from friday.tools import registry
+from friday.system_control import screen_ocr
 from friday import news_skill
 from friday.utils.logger import get_logger
 
@@ -2588,6 +2589,34 @@ class ConversationManager:
                 queued_reply = "Background queue unavailable."
             if queued_reply is not None:
                 return self._respond(queued_reply)
+
+        # Explicit ordinal media requests address the visible browser, not stale
+        # search memory. Simulated legacy numbered-video tests keep their cached
+        # resolver; an explicit screen request never captures in dry-run mode.
+        ordinal = screen_ocr.ordinal_video_request(transcript)
+        if ordinal is not None and (not self.dry_run or screen_ocr.explicit_screen_request(transcript)):
+            if self.dry_run or not self.allow_real_execution:
+                return self._respond("Screen selection is disabled in simulated or read-only mode.")
+            if not self.permissions or not all(
+                self.permissions.get(key) is True for key in ("take_screenshot", "play_video")
+            ):
+                return self._respond("Screen video selection requires screenshot and video playback permissions.")
+            result = screen_ocr.select_visible_video(ordinal)
+            if result.status == "opened" and result.title and screen_ocr.watch_url(result.url):
+                intent = Intent(action=Action.PLAY_VIDEO, target=result.title,
+                                intent_confidence=1.0, raw_text=transcript)
+                self.context.last_intent = intent
+                self._record_tool_result(intent, {
+                    "success": True, "provider": "youtube", "title": result.title,
+                    "watch_url": result.url,
+                }, [])
+                # A new visible selection must not leave an old numbered search
+                # cache active for a later contextual command.
+                self.context.last_search_results = []
+                self.context.last_search = {}
+                if self.context.current_goal:
+                    self.context.current_goal.entities.pop("search_results", None)
+            return self._respond(result.message)
 
         # Deterministic request classification (no LLM).
         cls = log_class(transcript, classify(transcript))

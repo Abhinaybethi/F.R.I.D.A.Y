@@ -71,7 +71,7 @@ _SCREEN_QUESTION = re.compile(
 # Conversational continuation / reference tokens the deterministic resolver handles.
 _CONTEXT_REF = re.compile(
     r"^(?:"
-    r"play\s+(?:it|that|this|(?:the\s+)?(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|next|another|last)(?:\s+(?:one|result|video))?|another\s+one|the\s+next\s+one)"  # youtube follow-ups
+    r"play\s+(?:it|that|this|(?:the\s+)?(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|next|another|last)(?:\s+(?:one|result|video|song))?|another\s+one|the\s+next\s+one)"  # youtube follow-ups
     r"|(?:next|previous|the\s+next|the\s+previous)\s+(?:video|one|result)"
     r"|the\s+(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|next|another|last)(?:\s+(?:one|result))?"
     r"|(?:open|go\s+to|visit|read|use|select|show|find)\s+(?:the\s+)?(?:first|second|third|1st|2nd|3rd|another|next|last|result\s+\d+)(?:\s+(?:result|one))?"
